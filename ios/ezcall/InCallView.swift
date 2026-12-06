@@ -10,7 +10,6 @@ struct InCallView: View {
     @State private var more = false
     @State private var keypad = false
     @State private var outputError: String?
-    @State private var heardTestAudio = false
     @AppStorage(EzcallAppearance.preference) private var appearance = EzcallAppearance.system
     @Environment(\.colorScheme) private var colorScheme
 
@@ -53,17 +52,25 @@ struct InCallView: View {
                         } else if call.connectedAt != nil && !relay.callAudioActive && !relay.callReconnecting {
                             Text("Audio on Android").foregroundStyle(.secondary)
                         }
+                        if !relay.canEndRelayCall(call.id) {
+                            Text("End this call on Android.").foregroundStyle(.secondary)
+                        }
                         if relay.activeCall?.test_audio_confirmation == true,
                            relay.activeCall.flatMap({ UUID(uuidString: $0.id) }) == callID, call.connectedAt != nil {
                             Text("Listen for the beeps, then speak to hear your voice back.")
                                 .multilineTextAlignment(.center)
-                            Button {
-                                heardTestAudio = relay.confirmTestAudio(call.id)
-                            } label: {
-                                Text(LocalizedStringKey(heardTestAudio ? "Playback confirmed" : "I heard the beeps"))
+                            Button(relay.testAudioEvidence.heardCue ? LocalizedStringKey("Playback confirmed") : "I heard the beeps") {
+                                _ = relay.confirmTestAudio(call.id)
                             }
                             .buttonStyle(.borderedProminent)
-                            .disabled(heardTestAudio || !relay.callAudioActive || relay.callReconnecting)
+                            .disabled(relay.testAudioEvidence.heardCue || !relay.callAudioActive || relay.callReconnecting)
+                            if relay.testAudioEvidence.supportsEchoReport && relay.testAudioEvidence.heardCue {
+                                Button(relay.testAudioEvidence.confirmedEcho ? LocalizedStringKey("Echo confirmed") : "I heard my voice") {
+                                    relay.confirmTestEcho(call.id)
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(!relay.testAudioEvidence.canConfirmEcho || !relay.callAudioActive || relay.callReconnecting || relay.muted)
+                            }
                         }
                         let size = min(78, max(44, (geometry.size.width - 80) / 3))
                         Grid(horizontalSpacing: 12, verticalSpacing: 20) {
@@ -84,7 +91,8 @@ struct InCallView: View {
                             }
                             GridRow {
                                 control("More", "ellipsis", size) { more = true }
-                                control("End", "phone.down.fill", size, tint: .red) { relay.endPhoneCall(call.id) }
+                                control("End", "phone.down.fill", size, tint: .red,
+                                        enabled: relay.canEndRelayCall(call.id)) { relay.endPhoneCall(call.id) }
                                 control("Keypad", "circle.grid.3x3.fill", size, enabled: relay.canSendCallTones) { keypad = true }
                             }
                         }

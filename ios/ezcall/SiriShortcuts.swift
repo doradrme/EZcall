@@ -120,10 +120,10 @@ struct CheckAndroidConnectionIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let relay = try await connectedSiriRelay(requiresCurrentBuild: false)
+        let relay = RelayController.shared
+        relay.start()
         relay.testConnection()
-        let deadline = ContinuousClock.now + .seconds(32)
-        while relay.testing, ContinuousClock.now < deadline {
+        while relay.testing {
             try await Task.sleep(for: .milliseconds(200))
         }
         guard let result = relay.testResult else {
@@ -249,6 +249,7 @@ private func dialThroughSiri(_ relay: RelayController, number: String) -> Intent
     let needsWarning = relay.needsHandsetAudioWarning
     let needsMicrophone = relay.audioMode == .twoWay && RelayMicrophonePermission.current != .granted
     relay.dial(number)
+    if relay.dialSIMChoice != nil { return "Choose the SIM in EasyCall to continue." }
     if needsWarning { return "Confirm the call in EasyCall. You may need to use the Android phone for audio." }
     if needsMicrophone { return "Allow microphone access in iPhone Settings to make calls." }
     return "Call requested through Android."
@@ -393,8 +394,8 @@ private struct SiriRelayError: Error, CustomLocalizedStringResourceConvertible {
 }
 
 @MainActor
-private func connectedSiriRelay(requiresCurrentBuild: Bool = true) async throws -> RelayController {
-    if requiresCurrentBuild, await IOSUpdatePolicy.requiresUpdateForExternalAction() {
+private func connectedSiriRelay() async throws -> RelayController {
+    if await IOSUpdatePolicy.requiresUpdateForExternalAction() {
         throw SiriRelayError(localizedStringResource: "Update EasyCall in TestFlight to continue.")
     }
     let relay = RelayController.shared
@@ -403,7 +404,7 @@ private func connectedSiriRelay(requiresCurrentBuild: Bool = true) async throws 
         throw SiriRelayError(localizedStringResource: "Link your Android to EasyCall first.")
     }
     let deadline = ContinuousClock.now + .seconds(12)
-    while relay.status != .connected || !relay.receivedCapabilities {
+    while relay.status != .connected || !relay.receivedCapabilities || relay.awaitingSIMStatus {
         switch relay.status {
         case .bluetoothOff, .denied, .unsupported, .unavailable:
             throw SiriRelayError(localizedStringResource: "Check Bluetooth in EasyCall and try again.")
@@ -414,7 +415,7 @@ private func connectedSiriRelay(requiresCurrentBuild: Bool = true) async throws 
             try await Task.sleep(for: .milliseconds(200))
         }
     }
-    if requiresCurrentBuild, IOSUpdatePolicy.requiresCachedUpdate {
+    if IOSUpdatePolicy.requiresCachedUpdate {
         throw SiriRelayError(localizedStringResource: "Update EasyCall in TestFlight to continue.")
     }
     return relay

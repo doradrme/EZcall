@@ -87,6 +87,30 @@ struct RelayContact: Codable, Identifiable, Hashable, Sendable {
     var favoriteKey: String { contactKey ?? id }
 }
 
+struct ContactImportSelection {
+    private(set) var candidates: [RelayContact] = []
+    private(set) var ids: Set<String> = []
+    var selected: [RelayContact] { candidates.filter { ids.contains($0.id) } }
+    var allSelected: Bool { !candidates.isEmpty && ids.count == candidates.count }
+
+    mutating func add(_ contacts: [RelayContact], select: Bool) {
+        var existing = Set(candidates.map(\.id))
+        for contact in contacts {
+            if existing.insert(contact.id).inserted { candidates.append(contact) }
+            if select { ids.insert(contact.id) }
+        }
+    }
+
+    mutating func select(_ id: String, _ selected: Bool) {
+        guard candidates.contains(where: { $0.id == id }) else { return }
+        if selected { ids.insert(id) } else { ids.remove(id) }
+    }
+
+    mutating func toggleAll() {
+        ids = allSelected ? [] : Set(candidates.map(\.id))
+    }
+}
+
 struct DeletedCallMatch: Codable, Sendable {
     static let historyTolerance = 15_000.0
     let date: Double
@@ -238,7 +262,7 @@ struct RelayData: Codable, Sendable {
         guard !copies.isEmpty else { return false }
         var replaced = Set<String>()
         for copy in copies {
-            let address = smsDestination(copy.address) ?? copy.address
+            let address = smsThreadKey(copy.address)
             // shortcut: match receipts without a provider ID by time and content until Android supplies an exact ID.
             guard let index = messages.indices.filter({ index in
                 let provider = messages[index]
@@ -246,7 +270,7 @@ struct RelayData: Codable, Sendable {
                     provider.confirmedSend != true &&
                     keptMessageIDs?.contains(provider.id) != true &&
                     (-2_000...30_000).contains(provider.date - copy.date) && provider.body == copy.body &&
-                    (smsDestination(provider.address) ?? provider.address) == address
+                    smsThreadKey(provider.address) == address
             }).min(by: { abs(messages[$0].date - copy.date) < abs(messages[$1].date - copy.date) }) else { continue }
             messages[index].confirmedSend = true
             if let read = smsLocal?.overrides.removeValue(forKey: copy.id) {
@@ -281,6 +305,15 @@ struct RelayData: Codable, Sendable {
         }
     }
 
+    mutating func applySenderSMSDeletions(_ ids: Set<String>) {
+        let remote = ids.subtracting(keptMessageIDs ?? [])
+        guard !remote.isEmpty else { return }
+        var local = smsLocal ?? SMSLocal()
+        local.delete(remote)
+        smsLocal = local
+        messages.removeAll { remote.contains($0.id) }
+    }
+
     mutating func clearSMS() {
         let kept = keptMessageIDs ?? []
         messages.removeAll { !kept.contains($0.id) }
@@ -288,7 +321,8 @@ struct RelayData: Codable, Sendable {
         smsImportComplete = nil
         smsWorkflow = nil
         if !kept.isEmpty, var local = smsLocal {
-            let addresses = Set(messages.map(\.address))
+            let addresses = Set(messages.map { smsThreadKey($0.address) })
+            local.normalizeThreadSettings()
             local.overrides = local.overrides.filter { kept.contains($0.key) }
             local.pending = []
             local.deleted.formIntersection(kept)

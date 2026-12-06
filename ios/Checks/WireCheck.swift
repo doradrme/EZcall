@@ -42,6 +42,7 @@ private enum CheckFailure: Error {
 @main
 struct WireCheck {
     static func main() throws {
+        try checkReceiverAuditChanges()
         guard CommandLine.arguments.count == 3 else { throw CheckFailure.invalidFixture }
         let raw = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
         let vector = try JSONDecoder().decode(Vector.self, from: raw)
@@ -359,6 +360,22 @@ struct WireCheck {
         let deleteJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(deleteRequest)) as? [String: Any]
         precondition(deleteJSON?["type"] as? String == "sms_delete")
         precondition((deleteJSON?["items"] as? [[String: Any]])?.first?["row"] as? Int == 9)
+
+        let suite = "ezcall.sms-tone-check.\(UUID().uuidString)"
+        guard let preferences = UserDefaults(suiteName: suite) else { throw CheckFailure.invalidFixture }
+        defer { preferences.removePersistentDomain(forName: suite) }
+        try check(SMSAlertTone.selected(in: preferences).fileName == nil, "Existing installs use the system sound")
+        let toneFiles = Set(SMSAlertTone.allCases.compactMap(\.fileName))
+        try check(toneFiles.count == SMSAlertTone.allCases.count - 1, "Each custom SMS tone has its own sound file")
+        for tone in SMSAlertTone.allCases {
+            preferences.set(tone.rawValue, forKey: SMSAlertTone.preference)
+            try check(SMSAlertTone.selected(in: preferences) == tone, "Stored values select their SMS tone")
+        }
+        preferences.set(SMSAlertTone.system.rawValue, forKey: SMSAlertTone.preference)
+        try check(SMSAlertTone.selected(in: preferences).fileName == nil, "The user can return to the system sound")
+        preferences.set("unknown-tone", forKey: SMSAlertTone.preference)
+        try check(SMSAlertTone.selected(in: preferences).fileName == nil, "Unknown tones fall back to the system sound")
+
         let oldSMSLocal = Data(#"{"overrides":{},"pending":[],"deleted":[],"muted":[],"blocked":[],"mirrorRead":false}"#.utf8)
         var settings = try JSONDecoder().decode(SMSLocal.self, from: oldSMSLocal)
         settings.togglePin(message.address)
@@ -462,6 +479,94 @@ struct WireCheck {
                   "Completed sync retains one contact, one SMS, and the cursor")
         try check(callStates == [.ringing, .active, .ended] && stored.calls.map(\.state) == [.ended] &&
                   stored.missedCalls.isEmpty, "Answered synthetic call ends without a missed-call entry")
+    }
+
+    private static func checkReceiverAuditChanges() throws {
+        try check(RelayWire.readyCapabilities["ping_reply"] == "1" &&
+                  RelayWire.readyCapabilities["sms_tombstones"] == "1", "Every ready template advertises both new capabilities")
+        try check(relayEndAllowed(nil, simulated: false) && relayEndAllowed(true, simulated: false) &&
+                  !relayEndAllowed(false, simulated: false) && relayEndAllowed(false, simulated: true),
+                  "Explicit end denial applies to real calls and preserves legacy and simulated calls")
+        var oldTest = TestAudioEvidence()
+        oldTest.heardCue = true
+        oldTest.recordDecoded(TestAudioEvidence.echoSequence)
+        try check(!oldTest.canConfirmEcho, "An old Sender never receives an unknown test step")
+        var test = TestAudioEvidence(marker: TestAudioEvidence.echoSequence)
+        test.heardCue = true
+        test.recordDecoded(TestAudioEvidence.echoSequence - 1)
+        try check(!test.canConfirmEcho, "Hearing only the cue cannot verify loopback")
+        test.recordDecoded(TestAudioEvidence.echoSequence)
+        try check(test.canConfirmEcho, "A decoded echo enables manual confirmation")
+        test.confirmedEcho = true
+        try check(!test.canConfirmEcho, "The same echo is confirmed only once")
+
+        let rawAddress = "+1 (202) 555-0100"
+        let canonical = "+12025550100"
+        var settings = SMSLocal(muted: [rawAddress], blocked: ["0012025550100"], pinned: ["+۱۲۰۲۵۵۵۰۱۰۰"])
+        try check(settings.isMuted(canonical) && settings.isBlocked(canonical) && settings.isPinned(canonical),
+                  "Legacy thread settings follow separator, digit and international-prefix changes")
+        settings.normalizeThreadSettings()
+        settings.blocked.remove(canonical)
+        try check(!settings.isBlocked(rawAddress) && settings.isMuted(rawAddress), "Unblocking one alias clears the setting for the thread")
+
+        let id = String(repeating: "a", count: 64)
+        let otherID = String(repeating: "b", count: 64)
+        let keptID = String(repeating: "c", count: 64)
+        let message = RelaySMS(id: id, address: rawAddress, body: "Code", date: 1_000, direction: "in", row: 1, read: false)
+        let oldMessage = RelaySMS(id: keptID, address: rawAddress, body: "Older Sender", date: 500, direction: "in", row: 1)
+        var inbox = RelayData()
+        inbox.keepHistory(from: RelayData(messages: [oldMessage]))
+        let retained = inbox.keptMessageIDs ?? []
+        precondition(retained == [keptID] && inbox.receiveSMS(message))
+        inbox.smsLocal = SMSLocal(overrides: [id: true], pending: [id])
+        let raw = Data(#"{"ids":["\#(id)","\#(otherID)"]}"#.utf8)
+        let batch = try JSONDecoder().decode(SMSTombstones.Batch.self, from: raw)
+        var staged = SMSTombstones()
+        try check(staged.add(batch.ids), "A valid deletion batch stages provider IDs")
+        try check(!staged.add([id.uppercased()]) && !staged.add(Array(repeating: id, count: 101)) &&
+                  !staged.add(["sent:temporary"]), "Invalid or oversized deletion batches do not alter the stage")
+        try check(inbox.messages.contains(message), "Staging does not change the inbox")
+        inbox.applySenderSMSDeletions(staged.ids.union(retained))
+        inbox.mergeSMS([message], cursor: nil, more: false)
+        try check(Set(inbox.messages.map(\.id)) == retained && inbox.smsLocal?.overrides[id] == nil &&
+                  inbox.smsLocal?.pending.contains(id) == false && inbox.smsLocal?.deleted.contains(otherID) == true,
+                  "Committing clears read state and prevents replay while retaining the previous Sender's copies")
+        var full = SMSTombstones()
+        for _ in 0..<50 { precondition(full.add(Array(repeating: id, count: 100))) }
+        try check(!full.add([id]), "The aggregate cap applies even to duplicate IDs")
+
+        let now = Date(timeIntervalSince1970: 10_000)
+        let date = now.addingTimeInterval(60)
+        guard let schedule = SMSScheduleRequest.create(address: rawAddress, body: "Text", date: date, sim: nil, now: now)
+        else { throw CheckFailure.invalidFixture }
+        let retry = SMSScheduleRequest.create(address: canonical, body: "Text", date: date, sim: nil, now: now)
+        let differentSIM = SMSScheduleRequest.create(address: canonical, body: "Text", date: date, sim: 2, now: now)
+        let packet = try JSONSerialization.jsonObject(with: JSONEncoder().encode(schedule)) as? [String: Any]
+        try check(schedule.id == retry?.id && schedule.id != differentSIM?.id &&
+                  packet?["type"] as? String == "sms_schedule" && packet?["sim"] == nil &&
+                  packet?["at"] as? Int == 10_060_000, "Identical schedule retries reuse their ID and default SIM is omitted")
+        try check(SMSScheduleRequest.create(address: canonical, body: "Text", date: now, sim: nil, now: now) == nil,
+                  "Scheduling requires a future time")
+
+        let domain = "@example.com #A1B2C"
+        let embedded = "@example.com #A1B2C %embedded.example"
+        try check(SMSCode.extract(domain) == "A1B2C" && SMSCode.extract(embedded) == "A1B2C" &&
+                  SMSCode.extract("@example.com #A1B2C %malformed") == nil, "Copy Code recognizes only valid origin-bound messages")
+        try check(RelayPasscode(id: id, sender: "Sender", body: embedded, plainCode: "A1B2C",
+                                receivedAt: now, now: now) == nil, "Copy support does not bypass the embedded-origin AutoFill gate")
+
+        let first = RelayContact(id: "first", name: "First", numbers: [canonical])
+        let second = RelayContact(id: "second", name: "Second", numbers: ["+12025550101"])
+        var selection = ContactImportSelection()
+        selection.toggleAll()
+        try check(!selection.allSelected && selection.selected.isEmpty, "Empty contact lists have no bulk selection")
+        selection.add([first, second], select: false)
+        selection.select(first.id, true)
+        selection.toggleAll()
+        try check(selection.allSelected && selection.selected == [first, second], "Select All keeps the individual selection and adds the rest")
+        selection.toggleAll()
+        selection.add([second, second], select: true)
+        try check(selection.selected == [second] && selection.candidates.count == 2, "Deselect All clears selection and the manual picker deduplicates")
     }
 
     private static func check(_ condition: @autoclosure () throws -> Bool, _ label: String) throws {

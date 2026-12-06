@@ -196,6 +196,7 @@ struct EzcallApp: App {
             relay.widgetHistoryIntent = nil
             pendingDefaultMessage = nil
             messageFallbackRecipient = nil
+            if let choice = relay.dialSIMChoice { relay.resolveDialSIM(choice.id, placingCall: false) }
         }
         .environment(\.locale, language.locale)
         .environment(\.layoutDirection, language.direction)
@@ -217,6 +218,8 @@ struct EzcallApp: App {
                 }
             }
             .onChange(of: relay.canDial) { _ in dialRecentIfReady() }
+            .onChange(of: relay.awaitingSIMStatus) { _ in dialRecentIfReady() }
+            .onChange(of: relay.dialSIMChoice?.id) { _ in appDelegate.presentDialSIMChoice(relay: relay) }
             .task(id: pendingRedial) {
                 guard let redial = pendingRedial else { return }
                 do { try await Task.sleep(until: redial.deadline, clock: .continuous) }
@@ -626,7 +629,7 @@ struct EzcallApp: App {
                 return
             }
         }
-        guard relay.isPaired, relay.status == .connected, relay.canDial else { return }
+        guard relay.isPaired, relay.status == .connected, relay.canDial, !relay.awaitingSIMStatus else { return }
         if redial.requiresIdle, relay.phoneCall != nil {
             pendingRedial = nil
             showRedialFailure("Finish the current call first.")
@@ -796,6 +799,46 @@ private final class EzcallDelegate: NSObject, UIApplicationDelegate, UNUserNotif
     private var privacyCovers = [ObjectIdentifier: [UIView]]()
     private var requestedCall: (id: UUID, relay: RelayController, minimize: (UUID) -> Void)?
     private var presentedCallID: UUID?
+    private weak var dialSIMAlert: UIAlertController?
+    private var presentedDialSIMID: UUID?
+
+    func presentDialSIMChoice(relay: RelayController) {
+        guard let request = relay.dialSIMChoice else {
+            if dialSIMAlert?.isBeingDismissed == false { dialSIMAlert?.dismiss(animated: true) }
+            presentedDialSIMID = nil
+            return
+        }
+        guard presentedDialSIMID != request.id else { return }
+        if let deadline = request.deadline, ContinuousClock.now >= deadline {
+            relay.resolveDialSIM(request.id, placingCall: false)
+            return
+        }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive }
+        let scene = request.sceneID.flatMap { id in scenes.first { $0.session.persistentIdentifier == id } }
+            ?? scenes.first { $0 === activeScene } ?? scenes.first
+        guard let root = scene?.keyWindow?.rootViewController,
+              let routes = relay.senderStatus?.sim_routes else { return }
+        var presenter = root
+        while let child = presenter.presentedViewController, !child.isBeingDismissed { presenter = child }
+        let picker = UIAlertController(title: ezText("Choose SIM"), message: request.number, preferredStyle: .alert)
+        if routes.canUseCallDefault {
+            picker.addAction(UIAlertAction(title: ezText("Default SIM"), style: .default) { _ in
+                Task { @MainActor in relay.resolveDialSIM(request.id, placingCall: true) }
+            })
+        }
+        for line in routes.available(calls: true) {
+            picker.addAction(UIAlertAction(title: line.label, style: .default) { _ in
+                Task { @MainActor in relay.resolveDialSIM(request.id, placingCall: true, sim: line.id) }
+            })
+        }
+        picker.addAction(UIAlertAction(title: ezText("Cancel"), style: .cancel) { _ in
+            Task { @MainActor in relay.resolveDialSIM(request.id, placingCall: false) }
+        })
+        presentedDialSIMID = request.id
+        dialSIMAlert = picker
+        presenter.present(picker, animated: true)
+    }
 
     // A separate scene window can cover a composer or settings sheet without losing its contents.
     func presentCall(_ id: UUID?, relay: RelayController, minimize: @escaping (UUID) -> Void) {
@@ -932,6 +975,7 @@ private final class EzcallDelegate: NSObject, UIApplicationDelegate, UNUserNotif
         activeScene = scene
         forgetScene(notification)
         updateCallWindow()
+        presentDialSIMChoice(relay: RelayController.shared)
     }
 
     @objc private func coverScene(_ notification: Notification) {
@@ -1379,6 +1423,7 @@ private extension EzcallApp {
             }
             .buttonStyle(PressDimStyle())
             .accessibilityLabel("End Call")
+            .disabled(!relay.canEndRelayCall(call.id))
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 8)
@@ -1467,6 +1512,7 @@ private struct KeypadView: View {
     @State private var number = ""
     @State private var lastDialed = ""
     @State private var sim: Int?
+    @AppStorage(RelaySIMRoutes.alwaysAskPreference) private var alwaysAskSIM = false
     @State private var tones = KeypadTones()
     @State private var showingMatches = false
     @State private var enteredPlus = false
@@ -1604,7 +1650,7 @@ private struct KeypadView: View {
 
     @ViewBuilder private var lineSelector: some View {
         if !isCarrierMode {
-            SimLinePicker(routes: relay.senderStatus?.sim_routes, calls: true, selected: $sim)
+            if !alwaysAskSIM { SimLinePicker(routes: relay.senderStatus?.sim_routes, calls: true, selected: $sim) }
             if let routes = relay.senderStatus?.sim_routes, routes.lines.count > 1, routes.available(calls: true).isEmpty {
                 Text("Set the default calling SIM in Settings on the sending Android phone.")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -1819,9 +1865,7 @@ private struct KeypadView: View {
         }
         .buttonStyle(KeypadKeyStyle(size: size, tint: Color(uiColor: .systemGreen).opacity(0.85)))
         .accessibilityLabel(replying ? Text("Reply") : isCarrierMode ? Text("Send code") : Text("Call"))
-        .disabled(relay.phoneCall != nil || relay.carrierPending ||
-                  (isCarrierMode ? carrierBusy || number.isEmpty :
-                    !SimLinePicker.canUse(relay.senderStatus?.sim_routes, calls: true, selected: sim)))
+        .disabled(relay.phoneCall != nil || relay.carrierPending || (isCarrierMode && (carrierBusy || number.isEmpty)))
     }
 
     private func addContactKey(size: CGFloat) -> some View {
@@ -1892,7 +1936,7 @@ private struct KeypadView: View {
             return
         }
         lastDialed = number
-        relay.dial(number, sim: sim ?? relay.senderStatus?.sim_routes?.defaultLine(calls: true), sceneID: sceneID)
+        relay.dial(number, sim: alwaysAskSIM ? nil : sim, sceneID: sceneID)
     }
 
     private func appendDigit(_ digit: String) {
@@ -1949,18 +1993,11 @@ private struct ContactsView: View {
     @State private var favoritesOnly = false
     @State private var editing: EditRoute?
     @State private var importing = false
-    @State private var importReview: ImportRoute?
-    @State private var importSelection: [RelayContact]?
     @State private var contactNotice = false
 
     private struct EditRoute: Identifiable {
         let id = UUID()
         var contact: RelayContact?
-    }
-
-    private struct ImportRoute: Identifiable {
-        let id = UUID()
-        let contacts: [RelayContact]
     }
 
     private struct ContactRoute: Hashable {
@@ -2016,13 +2053,7 @@ private struct ContactsView: View {
                         }
                     }
                 }
-                .sheet(isPresented: $importing, onDismiss: reviewImportSelection) {
-                    ContactImportPicker { contacts in
-                        importSelection = contacts
-                        importing = false
-                    }
-                }
-                .sheet(item: $importReview) { ContactImportReview(relay: relay, selected: $0.contacts) }
+                .sheet(isPresented: $importing) { ContactImportReview(relay: relay, target: .sender) }
         }
     }
 
@@ -2162,26 +2193,22 @@ private struct ContactsView: View {
         }
     }
 
-    private func reviewImportSelection() {
-        guard let contacts = importSelection else { return }
-        importSelection = nil
-        if !contacts.isEmpty { importReview = ImportRoute(contacts: contacts) }
-    }
 }
 
 @MainActor
 private struct RelaySettings: View {
     @ObservedObject var relay: RelayController
     @Binding var phoneToolDestination: PhoneToolDestination?
+    @AppStorage(SMSAlertTone.preference) private var smsAlertTone = SMSAlertTone.system
+    @AppStorage(RelaySIMRoutes.alwaysAskPreference) private var alwaysAskSIM = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var confirmForget = false
     @State private var showLiveStatusError = false
-    @State private var importingDeviceContacts = false
     @State private var confirmTestReport = false
     @State private var sendingTestReport = false
     @State private var testReportStatus: String?
-    @State private var importResult: Bool?
+    @State private var importingDeviceContacts = false
 
     var body: some View {
         Form {
@@ -2347,8 +2374,8 @@ private struct RelaySettings: View {
                 ForEach(relay.connectionTestAttempts.indices, id: \.self) { index in
                     Text(relay.connectionTestAttempts[index].summary(number: index + 1))
                 }
-            }
                 if let testReportStatus { Text(LocalizedStringKey(testReportStatus)) }
+            }
 
             if RelayController.supportsLiveStatus {
                 Section {
@@ -2402,6 +2429,11 @@ private struct RelaySettings: View {
                 }
             } footer: {
                 Text("Set up call control and audio on Android.")
+            }
+            Section {
+                Toggle("Always Ask for SIM", isOn: $alwaysAskSIM)
+            } footer: {
+                Text("Choose a SIM for each call when more than one line can place calls.")
             }
         }
         .navigationTitle("Calls")
@@ -2463,6 +2495,14 @@ private struct RelaySettings: View {
             } footer: {
                 Text("SMS previews follow your iPhone’s Show Previews setting.")
             }
+            Section {
+                Picker("SMS Alert Sound", selection: $smsAlertTone) {
+                    ForEach(SMSAlertTone.allCases, id: \.self) { tone in
+                        Text(LocalizedStringKey(tone.title)).tag(tone)
+                    }
+                }
+                .pickerStyle(.navigationLink)
+            }
         }
         .navigationTitle("Notifications")
         .navigationBarTitleDisplayMode(.inline)
@@ -2516,15 +2556,7 @@ private struct RelaySettings: View {
         .navigationTitle("Permissions")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $importingDeviceContacts) {
-            ContactImportPicker { contacts in
-                importingDeviceContacts = false
-                if !contacts.isEmpty { importResult = relay.importDeviceContacts(contacts) }
-            }
-        }
-        .alert(importResult == true ? LocalizedStringKey("Contacts Imported") :
-               LocalizedStringKey("Couldn’t save the contact change. Try again."),
-               isPresented: Binding(get: { importResult != nil }, set: { if !$0 { importResult = nil } })) {
-            Button("OK", role: .cancel) {}
+            ContactImportReview(relay: relay, target: .easyCall)
         }
     }
 

@@ -5,9 +5,32 @@ enum WireError: Error {
     case malformed, outOfOrder
 }
 
+struct TestAudioEvidence: Equatable {
+    static let echoSequence: UInt32 = 4_096
+    let supportsEchoReport: Bool
+    var heardCue = false
+    private(set) var receivedEcho = false
+    var confirmedEcho = false
+
+    init(marker: UInt32? = nil) { supportsEchoReport = marker == Self.echoSequence }
+
+    mutating func recordDecoded(_ sequence: UInt32) {
+        if supportsEchoReport && sequence >= Self.echoSequence { receivedEcho = true }
+    }
+
+    var canConfirmEcho: Bool { heardCue && receivedEcho && !confirmedEcho }
+}
+
+func relayEndAllowed(_ capability: Bool?, simulated: Bool) -> Bool { capability != false || simulated }
+
 enum RelayWire {
     static let limit = 65_536
     static let codePrefix = "xcall:v1:"
+    static let readyCapabilities = [
+        "type": "ready", "unpair": "1", "audio_pairs": "1", "call_progress": "1",
+        "audio_route_v2": "1", "lan_audio": "1", "lan_pcm_10": "1", "call_controls": "1",
+        "call_ownership": "1", "ping_reply": "1", "sms_tombstones": "1"
+    ]
 
     static func pairingSecret(_ input: String) -> Data? {
         let token = input.trimmingCharacters(in: .whitespacesAndNewlines)

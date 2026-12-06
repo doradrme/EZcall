@@ -289,6 +289,10 @@ extension CallBridge: @preconcurrency CXProviderDelegate {
 
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
         let id = action.callUUID
+        if relay?.canEndRelayCall(id) == false {
+            action.fail()
+            return
+        }
         if let entry = entries.removeValue(forKey: id) {
             finishHold(id, with: nil)
             let fromApp = entry.appEndAction == action.uuid

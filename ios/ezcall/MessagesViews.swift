@@ -16,7 +16,12 @@ import UniformTypeIdentifiers
 
 struct MessageDestination: Hashable {
     let address: String
-    var messageID: String? = nil
+    let messageID: String?
+
+    init(address: String, messageID: String? = nil) {
+        self.address = smsThreadKey(address)
+        self.messageID = messageID
+    }
 }
 
 @MainActor
@@ -29,6 +34,7 @@ struct MessagesView: View {
     @State private var deleteIDs: Set<String> = []
     @State private var selectingThreads = false
     @State private var selectedThreads: Set<String> = []
+    @State private var showingScheduledSMS = false
 
     let showCalls: (() -> Void)?
     @FocusState private var searching: Bool
@@ -42,18 +48,18 @@ struct MessagesView: View {
     }
 
     private var threads: [Thread] {
-        Dictionary(grouping: relay.data.messages, by: \.address).compactMap { address, messages in
-            let blocked = relay.data.smsLocal?.blocked.contains(address) == true
+        Dictionary(grouping: relay.data.messages) { smsThreadKey($0.address) }.compactMap { address, messages in
+            let blocked = relay.data.smsLocal?.isBlocked(address) == true
             let unread = messages.contains(where: relay.data.unread)
             guard (filter == "blocked") == blocked, filter != "unread" || unread,
                   let latest = messages.max(by: { $0.date < $1.date }) else { return nil }
-            let matches = search.isEmpty || relay.name(for: address).localizedCaseInsensitiveContains(search)
+            let matches = search.isEmpty || relay.name(for: latest.address).localizedCaseInsensitiveContains(search)
                 || address.localizedCaseInsensitiveContains(search)
                 || messages.contains { $0.body.localizedCaseInsensitiveContains(search) }
             guard matches else { return nil }
             return Thread(id: address, latest: latest, unread: unread,
-                          pinned: relay.data.smsLocal?.pinned?.contains(address) == true,
-                          muted: relay.data.smsLocal?.muted.contains(address) == true)
+                          pinned: relay.data.smsLocal?.isPinned(address) == true,
+                          muted: relay.data.smsLocal?.isMuted(address) == true)
         }.sorted { left, right in
             if left.pinned != right.pinned { return left.pinned }
             if left.latest.date == right.latest.date { return left.id < right.id }
@@ -153,6 +159,9 @@ struct MessagesView: View {
                         Text("Unread").tag("unread")
                         Text("Blocked").tag("blocked")
                     }
+                    if relay.canScheduleSMS {
+                        Button { showingScheduledSMS = true } label: { Label("Scheduled SMS", systemImage: "clock") }
+                    }
                     Button {
                         searching = false
                         selectingThreads.toggle()
@@ -180,11 +189,12 @@ struct MessagesView: View {
                 }
             }
         }
+        .sheet(isPresented: $showingScheduledSMS) { ScheduledSMSList(relay: relay) }
         .refreshable { await relay.refresh() }
     }
 
     private func messageIDs(for addresses: Set<String>) -> Set<String> {
-        Set(relay.data.messages.lazy.filter { addresses.contains($0.address) }.map(\.id))
+        Set(relay.data.messages.lazy.filter { addresses.contains(smsThreadKey($0.address)) }.map(\.id))
     }
 
     private var threadSelectionActions: some View {
@@ -226,7 +236,7 @@ struct MessagesView: View {
                           systemImage: thread.pinned ? "pin.slash" : "pin")
                 }
                 Button {
-                    let ids = Set(relay.data.messages.lazy.filter { $0.address == thread.id }.map(\.id))
+                    let ids = Set(relay.data.messages.lazy.filter { smsThreadKey($0.address) == thread.id }.map(\.id))
                     relay.markSMS(ids, read: thread.unread)
                 } label: {
                     Label(LocalizedStringKey(thread.unread ? "Mark as Read" : "Mark as Unread"),
@@ -252,9 +262,9 @@ struct MessagesView: View {
     }
 
     private func preview(_ thread: Thread) -> some View {
-        let recent = Array(relay.data.messages.lazy.filter { $0.address == thread.id }.prefix(4)).reversed()
+        let recent = Array(relay.data.messages.lazy.filter { smsThreadKey($0.address) == thread.id }.prefix(4)).reversed()
         return VStack(alignment: .leading, spacing: 8) {
-            Text(relay.name(for: thread.id)).font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader)
+            Text(relay.name(for: thread.latest.address)).font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader)
             ForEach(recent) { message in
                 let received = message.direction == "in"
                 Text(verbatim: message.body)
@@ -282,7 +292,7 @@ struct MessagesView: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(relay.name(for: thread.id))
+                    Text(relay.name(for: thread.latest.address))
                         .font(.headline)
                         .lineLimit(1)
                     if thread.pinned {
@@ -331,7 +341,7 @@ struct ConversationView: View {
 
     init(relay: RelayController, address: String, messageID: String? = nil) {
         self.relay = relay
-        self.address = address
+        self.address = smsThreadKey(address)
         self.messageID = messageID
         _scrollPosition = State(initialValue: messageID)
     }
@@ -427,9 +437,9 @@ struct ConversationView: View {
 
     /// An SMS from this conversation that still needs a send result.
     private var pending: RelayController.OutgoingSMS? {
-        guard let outgoing = relay.outgoingSMS, outgoing.address == address else { return nil }
+        guard let outgoing = relay.outgoingSMS, smsThreadKey(outgoing.address) == address else { return nil }
         if !outgoing.canStoreInHistory, relay.data.messages.contains(where: {
-            $0.address == address && $0.direction == "out" && $0.body == outgoing.body &&
+            smsThreadKey($0.address) == address && $0.direction == "out" && $0.body == outgoing.body &&
                 $0.timestamp > outgoing.date.addingTimeInterval(-300)
         }) { return nil }
         return outgoing
@@ -448,7 +458,7 @@ struct ConversationView: View {
         var rows: [Row] = []
         var latestByBody: [String: Int] = [:]
         var reactions: [Int: [String: SMSReaction]] = [:]
-        for sms in relay.data.messages.filter({ $0.address == address }).sorted(by: { $0.date < $1.date }) {
+        for sms in threadMessages.sorted(by: { $0.date < $1.date }) {
             if let (reaction, quoted) = SMSReaction.parse(sms.body), let index = latestByBody[quoted],
                sms.id != messageID {
                 reactions[index, default: [:]][sms.direction] = reaction
@@ -470,8 +480,9 @@ struct ConversationView: View {
         return rows
     }
 
-    private var threadIDs: Set<String> { Set(relay.data.messages.filter { $0.address == address }.map(\.id)) }
-    private var blocked: Bool { relay.data.smsLocal?.blocked.contains(address) == true }
+    private var threadMessages: [RelaySMS] { relay.data.messages.filter { smsThreadKey($0.address) == address } }
+    private var threadIDs: Set<String> { Set(threadMessages.map(\.id)) }
+    private var blocked: Bool { relay.data.smsLocal?.isBlocked(address) == true }
 
     private var contact: RelayContact? { relay.contact(for: address) }
     private var contactName: String? { contact.flatMap { $0.name.isEmpty ? nil : $0.name } }
@@ -511,6 +522,9 @@ struct ConversationView: View {
             if !blocked { relay.markSMS(threadIDs, read: true, manual: false) }
         }
         .onChange(of: threadIDs) { [threadIDs] current in
+            selectedMessages.formIntersection(current)
+            deleteIDs.formIntersection(current)
+            if let row = reactionRow, !current.contains(row.id) { reactionRow = nil }
             if !blocked { relay.markSMS(current.subtracting(threadIDs), read: true, manual: false) }
         }
         .confirmationDialog("Delete Messages?", isPresented: Binding(
@@ -974,16 +988,19 @@ private var canReadPhoneContacts: Bool {
     return status == .authorized
 }
 
-func fetchPhoneContacts() async -> [RelayContact] {
+func fetchPhoneContacts(excludingManagedCopies: Bool = false) async -> [RelayContact] {
     await Task.detached(priority: .userInitiated) {
         guard canReadPhoneContacts else { return [RelayContact]() }
-        let keys: [CNKeyDescriptor] = [CNContactFormatter.descriptorForRequiredKeys(for: .fullName),
+        var keys: [CNKeyDescriptor] = [CNContactFormatter.descriptorForRequiredKeys(for: .fullName),
                                        CNContactPhoneNumbersKey as NSString]
+        if excludingManagedCopies { keys.append(CNContactUrlAddressesKey as NSString) }
         let request = CNContactFetchRequest(keysToFetch: keys)
         request.sortOrder = .userDefault
         var contacts: [RelayContact] = []
         do {
             try CNContactStore().enumerateContacts(with: request) { contact, _ in
+                if excludingManagedCopies,
+                   contact.urlAddresses.contains(where: { ($0.value as String).hasPrefix("x-easycall-managed:") }) { return }
                 let numbers = contact.phoneNumbers.map { $0.value.stringValue }
                 guard !numbers.isEmpty else { return }
                 contacts.append(RelayContact(id: "iphone:" + contact.identifier,
@@ -1012,6 +1029,11 @@ private struct SMSComposer: View {
     @State private var sim: Int?
     @State private var unconfirmedSend = false
     @State private var confirmResend = false
+    @State private var showingSchedule = false
+    @State private var scheduleDate = Date.now.addingTimeInterval(3_600)
+    @State private var scheduleBounds: ClosedRange<Date> = Date.distantPast...Date.distantFuture
+    @State private var scheduling = false
+    @State private var scheduleError: String?
 
     init(relay: RelayController, address: String, isNewMessage: Bool, initialText: String = "", sent: @escaping () -> Void = {}) {
         self.relay = relay
@@ -1062,6 +1084,7 @@ private struct SMSComposer: View {
                             isPresented: $confirmResend, titleVisibility: .visible) {
             Button("Try Again") { send() }
         }
+        .sheet(isPresented: $showingSchedule) { scheduleSheet }
     }
 
     private var hint: String? {
@@ -1085,6 +1108,23 @@ private struct SMSComposer: View {
             if waiting {
                 ProgressView().frame(width: 44, height: 44)
             } else if hasText || isNewMessage {
+                if relay.canScheduleSMS && hasText {
+                    Button {
+                        let now = Date.now
+                        scheduleDate = now.addingTimeInterval(3_600)
+                        scheduleBounds = now.addingTimeInterval(60)...now.addingTimeInterval(2_591_940)
+                        scheduleError = nil
+                        showingSchedule = true
+                    } label: {
+                        Image(systemName: "clock")
+                            .font(.title3)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!ready || smsDestination(address) == nil || text.utf8.count > 1_024 || relay.sendingSMS)
+                    .accessibilityLabel("Schedule SMS")
+                }
                 Button {
                     if unconfirmedSend { confirmResend = true } else { send() }
                 } label: {
@@ -1128,13 +1168,121 @@ private struct SMSComposer: View {
             problem = ezText("This message is too long to send as SMS.")
             return
         }
-        let line = sim ?? relay.senderStatus?.sim_routes?.defaultLine(calls: false)
-        guard let id = relay.sendSMS(to: recipient, body: text, sim: line) else {
+        guard let id = relay.sendSMS(to: recipient, body: text, sim: sim) else {
             problem = ezText("Android isn’t ready to send SMS. Try again when connected.")
             return
         }
         requestID = id
         unconfirmedSend = false
         if !isNewMessage { text = "" }
+    }
+
+    private var scheduleSheet: some View {
+        NavigationStack {
+            Form {
+                DatePicker("Send at", selection: $scheduleDate, in: scheduleBounds)
+                    .disabled(scheduling)
+                if scheduling {
+                    ProgressView()
+                } else if let scheduleError {
+                    Text(LocalizedStringKey(scheduleError)).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Schedule SMS")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { showingSchedule = false }.disabled(scheduling)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Schedule SMS", action: requestSchedule)
+                        .disabled(scheduling || relay.smsScheduleBusy || !relay.canScheduleSMS)
+                }
+            }
+        }
+        .interactiveDismissDisabled(scheduling)
+    }
+
+    private func requestSchedule() {
+        scheduling = true
+        scheduleError = nil
+        if !relay.scheduleSMS(to: address, body: text, date: scheduleDate, sim: sim, completion: { ok in
+            scheduling = false
+            if ok {
+                text = ""
+                showingSchedule = false
+                relay.notice = ezText("SMS scheduled on Android.")
+                if isNewMessage { sent() }
+            } else {
+                scheduleError = relay.smsScheduleError
+            }
+        }) {
+            scheduling = false
+            scheduleError = "Choose a future time and check the connection to Android."
+        }
+    }
+}
+
+@MainActor
+private struct ScheduledSMSList: View {
+    @ObservedObject var relay: RelayController
+    @Environment(\.dismiss) private var dismiss
+    @State private var canceling: ScheduledSMS?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let error = relay.smsScheduleError { Text(LocalizedStringKey(error)).foregroundStyle(.secondary) }
+                if relay.status != .connected || !relay.canScheduleSMS {
+                    Text("Connect to Android and allow Send SMS to view scheduled messages.")
+                } else if let items = relay.scheduledSMS {
+                    if items.isEmpty { Text("No Scheduled SMS").foregroundStyle(.secondary) }
+                    ForEach(items) { item in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(relay.name(for: item.address))
+                                Text(item.date, format: .dateTime.month().day().hour().minute())
+                                Text(status(for: item.state))
+                            }
+                            Spacer()
+                            if item.state == "scheduled" {
+                                Button("Cancel SMS", role: .destructive) { canceling = item }
+                                    .buttonStyle(.borderless)
+                                    .disabled(relay.smsScheduleBusy)
+                            }
+                        }
+                    }
+                }
+                if relay.smsScheduleBusy { ProgressView() }
+            }
+            .navigationTitle("Scheduled SMS")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button { relay.refreshScheduledSMS() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                        .disabled(!relay.canScheduleSMS || relay.smsScheduleBusy)
+                }
+            }
+            .confirmationDialog("Cancel Scheduled SMS?", isPresented: Binding(
+                get: { canceling != nil }, set: { if !$0 { canceling = nil } }
+            ), titleVisibility: .visible, presenting: canceling) { item in
+                Button("Cancel SMS", role: .destructive) { relay.cancelScheduledSMS(item.id) }
+                Button("Keep SMS", role: .cancel) {}
+            }
+        }
+        .onAppear { relay.refreshScheduledSMS() }
+        .onDisappear { relay.stopWatchingScheduledSMS() }
+    }
+
+    private func status(for state: String) -> LocalizedStringKey {
+        switch state {
+        case "scheduled": "Scheduled"
+        case "sending": "Sending…"
+        case "sent": "Sent"
+        case "failed": "Failed"
+        case "canceled": "Canceled"
+        default: "Unconfirmed"
+        }
     }
 }

@@ -1,5 +1,38 @@
 import Foundation
 
+struct RelaySIMRoutes: Decodable {
+    static let alwaysAskPreference = "ezcall.alwaysAskCallSIM"
+
+    struct Line: Decodable, Identifiable {
+        let id: Int
+        let label: String
+        let calls: Bool
+    }
+
+    let lines: [Line]
+    let call_default: Int?
+    let sms_default: Int?
+    let configured: Int?
+    let call_selection_required: Bool?
+
+    func available(calls: Bool) -> [Line] { lines.filter { !calls || $0.calls } }
+
+    func defaultLine(calls: Bool) -> Int? {
+        let choices = available(calls: calls)
+        let preferred = configured.flatMap { id in choices.contains { $0.id == id } ? id : nil }
+        return preferred ?? (calls ? call_default : sms_default) ?? (lines.count == 1 ? choices.first?.id : nil)
+    }
+
+    var canUseCallDefault: Bool {
+        !(call_selection_required ?? (defaultLine(calls: true) == nil && available(calls: true).count > 1))
+    }
+
+    func requiresCallChoice(alwaysAsk: Bool) -> Bool {
+        let choices = available(calls: true)
+        return !choices.isEmpty && (!canUseCallDefault || (alwaysAsk && choices.count > 1))
+    }
+}
+
 enum DialLink {
     static func number(from url: URL) -> String? {
         value(from: url, scheme: "tel").flatMap(number(from:))

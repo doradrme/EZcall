@@ -45,6 +45,21 @@ struct DialLinkCheck {
         precondition(DialLink.threadAddress(for: selected, among: [foreign, "+1 (207) 946-0000"]) == "+1 (207) 946-0000")
         precondition(DialLink.threadAddress(for: selected, among: ["+1 (207) 946-0000", selected]) == selected)
         precondition(DialLink.addressKey(selected) != DialLink.addressKey("12079460000"))
+        let callable = #"[{"id":10,"label":"SIM 1","calls":true},{"id":11,"label":"SIM 2","calls":true}]"#
+        let partiallyMapped = #"[{"id":10,"label":"SIM 1","calls":true},{"id":11,"label":"SIM 2","calls":false}]"#
+        func routes(_ lines: String, fields: String = "") throws -> RelaySIMRoutes {
+            try JSONDecoder().decode(RelaySIMRoutes.self, from: Data(("{\"lines\":" + lines + fields + "}").utf8))
+        }
+        let legacy = try! routes(callable)
+        precondition(legacy.requiresCallChoice(alwaysAsk: false) && !legacy.canUseCallDefault)
+        let systemDefault = try! routes(callable, fields: #","call_selection_required":false"#)
+        precondition(systemDefault.defaultLine(calls: true) == nil && systemDefault.canUseCallDefault)
+        precondition(!systemDefault.requiresCallChoice(alwaysAsk: false) && systemDefault.requiresCallChoice(alwaysAsk: true))
+        let singleMapped = try! routes(partiallyMapped, fields: #","call_selection_required":false"#)
+        precondition(singleMapped.defaultLine(calls: true) == nil && singleMapped.canUseCallDefault)
+        precondition(!singleMapped.requiresCallChoice(alwaysAsk: true))
+        let required = try! routes(callable, fields: #","call_default":10,"call_selection_required":true"#)
+        precondition(required.requiresCallChoice(alwaysAsk: false))
         print("Dial and message link checks passed (\(cases.count + messages.count) cases).")
     }
 }

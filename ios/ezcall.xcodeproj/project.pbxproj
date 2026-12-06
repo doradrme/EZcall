@@ -19,6 +19,21 @@
         AA0000000000000000000005 /* ScannerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000015 /* ScannerSheet.swift */; };
         AA0000000000000000000006 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000017 /* PrivacyInfo.xcprivacy */; };
         AA0000000000000000000007 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000018 /* Assets.xcassets */; };
+        57D000000000000000000001 /* sms-soft-chime.wav in Resources */ = {isa = PBXBuildFile; fileRef = 57D000000000000000000003 /* sms-soft-chime.wav */; };
+        57D000000000000000000002 /* sms-double-chime.wav in Resources */ = {isa = PBXBuildFile; fileRef = 57D000000000000000000004 /* sms-double-chime.wav */; };
+        57D000000000000000000010 /* sms-bright-ping.wav in Resources */ = {isa = PBXBuildFile; fileRef = 57D000000000000000000011 /* sms-bright-ping.wav */; };
+        57D000000000000000000012 /* sms-digital-chime.wav in Resources */ = {isa = PBXBuildFile; fileRef = 57D000000000000000000013 /* sms-digital-chime.wav */; };
+        57D000000000000000000014 /* sms-echo-chime.wav in Resources */ = {isa = PBXBuildFile; fileRef = 57D000000000000000000015 /* sms-echo-chime.wav */; };
+        57D000000000000000000016 /* sms-glass-tap.wav in Resources */ = {isa = PBXBuildFile; fileRef = 57D000000000000000000017 /* sms-glass-tap.wav */; };
+        57D000000000000000000018 /* sms-pluck.wav in Resources */ = {isa = PBXBuildFile; fileRef = 57D000000000000000000019 /* sms-pluck.wav */; };
+        57D00000000000000000001A /* sms-soft-pop.wav in Resources */ = {isa = PBXBuildFile; fileRef = 57D00000000000000000001B /* sms-soft-pop.wav */; };
+        57D00000000000000000001C /* sms-retro-blip.wav in Resources */ = {isa = PBXBuildFile; fileRef = 57D00000000000000000001D /* sms-retro-blip.wav */; };
+        57D00000000000000000001E /* sms-bell.wav in Resources */ = {isa = PBXBuildFile; fileRef = 57D00000000000000000001F /* sms-bell.wav */; };
+        57D000000000000000000020 /* sms-low-bell.wav in Resources */ = {isa = PBXBuildFile; fileRef = 57D000000000000000000021 /* sms-low-bell.wav */; };
+        57D000000000000000000022 /* sms-shimmer.wav in Resources */ = {isa = PBXBuildFile; fileRef = 57D000000000000000000023 /* sms-shimmer.wav */; };
+        57D000000000000000000024 /* sms-melodic-chime.wav in Resources */ = {isa = PBXBuildFile; fileRef = 57D000000000000000000025 /* sms-melodic-chime.wav */; };
+        57D000000000000000000026 /* sms-sparkle.wav in Resources */ = {isa = PBXBuildFile; fileRef = 57D000000000000000000027 /* sms-sparkle.wav */; };
+        57D000000000000000000028 /* sms-digital-pulse.wav in Resources */ = {isa = PBXBuildFile; fileRef = 57D000000000000000000029 /* sms-digital-pulse.wav */; };
         AA00000000000000000000E7 /* DialLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000E8 /* DialLink.swift */; };
         AA0000000000000000000008 /* CallBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000019 /* CallBridge.swift */; };
         AA0000000000000000000009 /* CallAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001A /* CallAudio.swift */; };
@@ -119,6 +134,21 @@
         AA000000000000000000001D /* InCallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InCallView.swift; sourceTree = "<group>"; };
         AA000000000000000000001E /* EzcallLanguage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EzcallLanguage.swift; sourceTree = "<group>"; };
         AA000000000000000000001F /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+        57D000000000000000000003 /* sms-soft-chime.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "sms-soft-chime.wav"; sourceTree = "<group>"; };
+        57D000000000000000000004 /* sms-double-chime.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "sms-double-chime.wav"; sourceTree = "<group>"; };
+        57D000000000000000000011 /* sms-bright-ping.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "sms-bright-ping.wav"; sourceTree = "<group>"; };
+        57D000000000000000000013 /* sms-digital-chime.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "sms-digital-chime.wav"; sourceTree = "<group>"; };
+        57D000000000000000000015 /* sms-echo-chime.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "sms-echo-chime.wav"; sourceTree = "<group>"; };
+        57D000000000000000000017 /* sms-glass-tap.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "sms-glass-tap.wav"; sourceTree = "<group>"; };
+        57D000000000000000000019 /* sms-pluck.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "sms-pluck.wav"; sourceTree = "<group>"; };
+        57D00000000000000000001B /* sms-soft-pop.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "sms-soft-pop.wav"; sourceTree = "<group>"; };
+        57D00000000000000000001D /* sms-retro-blip.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "sms-retro-blip.wav"; sourceTree = "<group>"; };
+        57D00000000000000000001F /* sms-bell.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "sms-bell.wav"; sourceTree = "<group>"; };
+        57D000000000000000000021 /* sms-low-bell.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "sms-low-bell.wav"; sourceTree = "<group>"; };
+        57D000000000000000000023 /* sms-shimmer.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "sms-shimmer.wav"; sourceTree = "<group>"; };
+        57D000000000000000000025 /* sms-melodic-chime.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "sms-melodic-chime.wav"; sourceTree = "<group>"; };
+        57D000000000000000000027 /* sms-sparkle.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "sms-sparkle.wav"; sourceTree = "<group>"; };
+        57D000000000000000000029 /* sms-digital-pulse.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "sms-digital-pulse.wav"; sourceTree = "<group>"; };
         AA0000000000000000000023 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
         AA0000000000000000000091 /* SiriShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiriShortcuts.swift; sourceTree = "<group>"; };
         AA00000000000000000000D1 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
@@ -212,6 +242,21 @@
                 AA0000000000000000000016 /* Info.plist */,
                 AA0000000000000000000017 /* PrivacyInfo.xcprivacy */,
                 AA0000000000000000000018 /* Assets.xcassets */,
+                57D000000000000000000003 /* sms-soft-chime.wav */,
+                57D000000000000000000004 /* sms-double-chime.wav */,
+                57D000000000000000000011 /* sms-bright-ping.wav */,
+                57D000000000000000000013 /* sms-digital-chime.wav */,
+                57D000000000000000000015 /* sms-echo-chime.wav */,
+                57D000000000000000000017 /* sms-glass-tap.wav */,
+                57D000000000000000000019 /* sms-pluck.wav */,
+                57D00000000000000000001B /* sms-soft-pop.wav */,
+                57D00000000000000000001D /* sms-retro-blip.wav */,
+                57D00000000000000000001F /* sms-bell.wav */,
+                57D000000000000000000021 /* sms-low-bell.wav */,
+                57D000000000000000000023 /* sms-shimmer.wav */,
+                57D000000000000000000025 /* sms-melodic-chime.wav */,
+                57D000000000000000000027 /* sms-sparkle.wav */,
+                57D000000000000000000029 /* sms-digital-pulse.wav */,
             );
             path = ezcall;
             sourceTree = "<group>";
@@ -347,6 +392,21 @@
             files = (
                 AA0000000000000000000006 /* PrivacyInfo.xcprivacy in Resources */,
                 AA0000000000000000000007 /* Assets.xcassets in Resources */,
+                57D000000000000000000001 /* sms-soft-chime.wav in Resources */,
+                57D000000000000000000002 /* sms-double-chime.wav in Resources */,
+                57D000000000000000000010 /* sms-bright-ping.wav in Resources */,
+                57D000000000000000000012 /* sms-digital-chime.wav in Resources */,
+                57D000000000000000000014 /* sms-echo-chime.wav in Resources */,
+                57D000000000000000000016 /* sms-glass-tap.wav in Resources */,
+                57D000000000000000000018 /* sms-pluck.wav in Resources */,
+                57D00000000000000000001A /* sms-soft-pop.wav in Resources */,
+                57D00000000000000000001C /* sms-retro-blip.wav in Resources */,
+                57D00000000000000000001E /* sms-bell.wav in Resources */,
+                57D000000000000000000020 /* sms-low-bell.wav in Resources */,
+                57D000000000000000000022 /* sms-shimmer.wav in Resources */,
+                57D000000000000000000024 /* sms-melodic-chime.wav in Resources */,
+                57D000000000000000000026 /* sms-sparkle.wav in Resources */,
+                57D000000000000000000028 /* sms-digital-pulse.wav in Resources */,
                 AA000000000000000000000E /* Localizable.xcstrings in Resources */,
                 AA000000000000000000000F /* InfoPlist.xcstrings in Resources */,
                 AA0000000000000000000092 /* AppShortcuts.strings in Resources */,

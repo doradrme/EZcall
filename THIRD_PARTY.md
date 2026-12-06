@@ -21,3 +21,14 @@ The MIT license covers original ezcall code. Dependencies retain their upstream 
 | Bouncy Castle | Cryptographic dependency on Android | [Bouncy Castle license](https://www.bouncycastle.org/about/license/) |
 
 The build declares its direct Android dependencies in the [Sender](android/app/build.gradle.kts) and [Receiver](android/receiver/build.gradle.kts) Gradle files.
+
+## iPhone SMS alert sounds
+
+These sounds are distributed under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The app bundles mono PCM WAV versions with normalized peak levels and trimmed silence. Each name below maps to the original audio file.
+
+| Source | EasyCall tone and original filename |
+| --- | --- |
+| [Interface Sounds by Kenney](https://opengameart.org/content/interface-sounds) | Bright Ping (`confirmation_001.ogg`), Digital Chime (`confirmation_002.ogg`), Echo Chime (`confirmation_004.ogg`), Glass Tap (`glass_004.ogg`), Pluck (`pluck_002.ogg`), Soft Pop (`bong_001.ogg`), Retro Blip (`select_004.ogg`) |
+| [UI Sound Effects by Robin Lamb](https://opengameart.org/content/ui-sound-effects-button-clicks-user-feedback-notifications) | Bell (`Ding.wav`), Low Bell (`ding_deep.wav`), Shimmer (`chimes.wav`) |
+| [Chimey UI Sounds by MouseBYTE](https://opengameart.org/content/chimey-ui-sounds) | Melodic Chime (`Chime_Confirm.mp3`), Sparkle (`Chime_Save.mp3`) |
+| [Alert/Notification Sound by frosty ham](https://opengameart.org/content/alertnotification-sound) | Digital Pulse (`alert.wav`) |
