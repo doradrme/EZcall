@@ -156,6 +156,7 @@ internal class RelayService : Service() {
     }
     private class Snapshot(val id: String)
     private val snapshots = mutableMapOf<ReceiverLink, Snapshot>()
+    private var connectionTestLink: ReceiverLink? = null
     private var registered = false
     private var failure: String? = null
     private var call: Call? = null
@@ -870,6 +871,7 @@ internal class RelayService : Service() {
         val (texts, contacts) = readableData()
         val packet = JSONObject().put("type", "capabilities")
             .put("control", calls && hasPermission(permission.ANSWER_PHONE_CALLS))
+            .put("end_call", usingNativeCalls && controlAllowed(permission.ANSWER_PHONE_CALLS))
             .put("dial", calls && hasPermission(permission.CALL_PHONE))
             .put("resume_call", true)
             .put("call_controls", usingNativeCalls && controlAllowed(permission.ANSWER_PHONE_CALLS) &&
@@ -1311,7 +1313,7 @@ internal class RelayService : Service() {
                     RelayState.set(RelayState.current.copy(tested = true))
                 }
             }
-            "pong" -> ConnectionCheck.reply(id)
+            "pong" -> if (connectionTestLink === link) ConnectionCheck.reply(id)
             "network_set" -> {
                 val setting = SenderNetwork.fromField(message.opt("setting") as? String)
                 val enabled = message.opt("enabled") as? Boolean
@@ -1342,7 +1344,9 @@ internal class RelayService : Service() {
                 else sendCallError(callId, "This call is unavailable on this device.", receiver)
             "test_audio_heard" -> {
                 if (owner.owns(callId, receiver) && simulatedCall?.id == id && simulatedCall?.state == "active") {
-                    RelayState.testCall?.let { RelayState.reportTest(it.copy(playbackConfirmed = true)) }
+                    RelayState.testCall?.let {
+                        RelayState.reportTest(it.copy(playbackConfirmed = true, playbackConfirmedManually = true))
+                    }
                 }
             }
             "test_audio_status" -> {
@@ -1479,27 +1483,14 @@ internal class RelayService : Service() {
                 publishCall(Call(id, dial.address, System.currentTimeMillis(), "ended", fromReceiver = true,
                     sim = dial.sim, direction = "out"), recipient = receiver)
             } else if (controlAllowed(permission.ANSWER_PHONE_CALLS)) {
-                val owned = nativeCalls.receiverOwns(id, receiver)
                 if (!nativeCalls.end(id, receiver)) {
                     sendCallError(id, "This call is unavailable on this device.", receiver)
-                }
-                // The receiver ended its side. Stop trying audio even while Telecom confirms disconnect.
-                if (owned) {
-                    if (recoveringCall?.id == id) recoveringCall = null
-                    nativeCalls.release(id, receiver)
-                    refreshNativeCalls()
                 }
             }
             return
         }
         val ringing = (testCall ?: call)?.let { it.id == id && it.state == "ringing" } == true
         if (testCall == null) {
-            if (owner.owns(id, receiver) && call?.id == id) {
-                if (answeringCall == id) answeringCall = null
-                if (recoveringCall?.id == id) recoveringCall = null
-                relayedCall = null
-                stopAudio()
-            }
             sendCallError(id, "End this call on Android, or set ezcall as the Phone app there.", receiver)
             return
         }
@@ -1971,22 +1962,24 @@ internal class RelayService : Service() {
             val unknown = requested.filter { it.optLong("row", -1) <= 0 }.map { it.optString("id") }.toSet()
             val resolved = if (unknown.isEmpty() || !authorized()) emptyMap()
                 else runCatching { inbox.findRowsForDeletion(unknown) }.getOrDefault(emptyMap())
-            val deleted = mutableSetOf<String>()
+            val deleted = mutableListOf<SenderSmsInbox.Deletion>()
             for (item in requested) {
                 if (!authorized()) break
                 val sms = item.optString("id")
                 val row = item.optLong("row", -1).takeIf { it > 0 } ?: resolved[sms]
                 if (row == null) {
                     if (runCatching { inbox.confirmedDeletion(sms) }.getOrDefault(false)) applied.put(sms)
-                } else if (runCatching { inbox.delete(row, sms, ::authorized) }.getOrDefault(false)) {
+                } else if (runCatching { inbox.delete(row, sms, ::authorized) { deleted.add(it) } }.getOrDefault(false)) {
                     applied.put(sms)
-                    deleted.add(sms)
                 }
             }
             if (deleted.isNotEmpty()) inbox.rememberDeletions(deleted)
             handler.post {
                 if (authorized()) transport?.sendTo(link.id,
                     PhoneData.packet("sms_delete_result", id).put("applied", applied))
+                if (deleted.isNotEmpty() && generation == activeGeneration && !dataChangePending) {
+                    dataChangePending = handler.post(notifyDataChanged)
+                }
             }
         }
     }
@@ -2043,7 +2036,7 @@ internal class RelayService : Service() {
         worker.execute {
             val result = runCatching {
                 PhoneData(this).snapshot(id, since, contactsVersion, smsWorkflow, sharing, callHistory, callHistoryVersion,
-                    callHistoryLimit)
+                    callHistoryLimit, smsTombstones = link.supportsSmsTombstones)
             }.onFailure { Log.w("EzcallSms", "sender sync_read_failed exception=${it.javaClass.simpleName}") }.getOrNull()
             handler.post {
                 if (channel !== transport || snapshots[link] !== snapshot || !channel.isCurrent(link) || stopped) return@post
@@ -2105,17 +2098,25 @@ internal class RelayService : Service() {
         }
         val date = System.currentTimeMillis()
         val address = first.originatingAddress.orEmpty()
-        val message = PhoneData.message(address,
-            parts.joinToString("") { it.messageBody.orEmpty() }, date, "in", first.timestampMillis).put("read", false)
+        val body = parts.joinToString("") { it.messageBody.orEmpty() }
+        val originalTime = first.timestampMillis
+        val sim = carrierCallSubscription(intent)
         val channel = transport ?: return
-        val id = message.getString("id")
-        message.put("type", "sms")
-        val queued = channel.links().count { link ->
-            channel.sendTo(link.id, message).also { sent ->
-                if (sent) watchingLinks[link]?.alerted?.add(id)
+        val generation = activeGeneration
+        worker.execute {
+            if (stopped || generation != activeGeneration || !liveSmsAllowed()) return@execute
+            val message = SenderSmsInbox(this).liveMessage(address, body, date, originalTime, sim).put("type", "sms")
+            handler.post {
+                if (stopped || channel !== transport || generation != activeGeneration || !liveSmsAllowed()) return@post
+                val id = message.getString("id")
+                val queued = channel.links().count { link ->
+                    channel.sendTo(link.id, message).also { sent ->
+                        if (sent) watchingLinks[link]?.alerted?.add(id)
+                    }
+                } > 0
+                Log.i("EzcallSms", "sender broadcast parts=${parts.size} named=${address.any(Char::isLetter)} queued=$queued")
             }
-        } > 0
-        Log.i("EzcallSms", "sender broadcast parts=${parts.size} named=${address.any(Char::isLetter)} queued=$queued")
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -2725,14 +2726,31 @@ internal class RelayService : Service() {
         const val ACTION_START = "app.ezcall.android.START_RELAY"
         const val ACTION_ADD_RECEIVER = "app.ezcall.android.ADD_RECEIVER"
         const val NOTIFICATION_CHANNEL = "relay"
-        private var instance: RelayService? = null
+        @Volatile private var instance: RelayService? = null
 
         fun connectionTestPing(id: String): Boolean {
-            val transport = instance?.transport ?: return false
-            val receiver = transport.links().firstOrNull() ?: return false
+            val service = instance ?: return false
+            val transport = service.transport ?: return false
+            val receiver = connectionTestTarget(transport.links()) ?: return false
             val sent = transport.sendTo(receiver.id, PhoneData.packet("ping", id))
-            if (!sent) ConnectionCheck.signal(LinkStage.ROUND_TRIP, LinkIssue.SEND_FAILED)
+            if (sent) service.connectionTestLink = receiver
+            else ConnectionCheck.signal(LinkStage.ROUND_TRIP, LinkIssue.SEND_FAILED)
             return sent
+        }
+
+        fun connectionTestLinks() = instance?.transport?.links().orEmpty()
+
+        fun smsDeletionAccessChanged() {
+            val service = instance ?: return
+            service.handler.post {
+                if (instance === service && !service.stopped) service.sendCapabilities()
+            }
+        }
+
+        fun confirmTestEchoManually() {
+            val report = RelayState.testCall?.takeIf { it.canConfirmEchoManually } ?: return
+            RelayState.reportTest(report.copy(echoConfirmedManually = true))
+            instance?.stopSimulation()
         }
 
         fun retryConnectionTest() {

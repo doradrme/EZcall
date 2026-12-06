@@ -50,7 +50,8 @@ internal fun enqueueSnapshotFrames(frames: List<JSONObject>, start: Int, enqueue
 internal class PhoneData(private val context: Context) {
     fun snapshot(id: String, since: SmsCursor?, contactsVersion: String?, smsWorkflow: Boolean,
                  sharing: Pair<Boolean, Boolean>, callHistory: Boolean = false,
-                 callHistoryVersion: String? = null, callHistoryLimit: Int = LEGACY_CALL_HISTORY_LIMIT): List<JSONObject> {
+                 callHistoryVersion: String? = null, callHistoryLimit: Int = LEGACY_CALL_HISTORY_LIMIT,
+                 smsTombstones: Boolean = false): List<JSONObject> {
         val begin = packet("sync_begin", id)
         val end = packet("sync_end", id)
         val country = context.getSystemService(TelephonyManager::class.java)?.simCountryIso
@@ -76,6 +77,11 @@ internal class PhoneData(private val context: Context) {
                 end.put("smsReadCeiling", window.ceiling.encode())
                 window.unread.chunked(250).forEach {
                     result.add(packet("sms_unread_batch", id).put("rows", JSONArray(it)))
+                }
+            }
+            if (smsTombstones && !end.optBoolean("moreSMS")) {
+                inbox.deletedIDs().chunked(100).forEach {
+                    result.add(packet("sms_deleted_batch", id).put("ids", JSONArray(it)))
                 }
             }
         }

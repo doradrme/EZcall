@@ -11,6 +11,8 @@ import android.provider.Telephony
 import android.provider.Telephony.Sms
 import android.util.Log
 import org.json.JSONObject
+import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 internal class SenderSmsInbox(private val context: Context) {
@@ -24,51 +26,87 @@ internal class SenderSmsInbox(private val context: Context) {
 
     fun canDelete() = deletionEnabled(context) && hasDeleteAccess()
 
+    fun canTryWirelessDeletion() = WirelessPairing.isPaired(context) ||
+        (LocalAdb.hasKey() && LocalAdb.hasVerifiedSetup(context))
+
+    fun requestDeleteAccess(connectPort: Int? = null): SmsDeleteGrant {
+        val shizuku: (() -> Unit)? = if (connectPort == null && ShizukuAudioLauncher.authorized()) {
+            { ShizukuAudioLauncher.grantSmsDeletion(context) }
+        } else null
+        val wireless: (() -> Unit)? = if (canTryWirelessDeletion()) {
+            { LocalAdb.shell(context, deleteAccessCommand(context.packageName, Process.myUid()), connectPort) }
+        } else null
+        return grantSmsDeleteAccess(shizuku, wireless, connectPort == null, ::hasDeleteAccess)
+    }
+
     private val deletionReceipts = context.getSharedPreferences("sms_deletion_receipts", Context.MODE_PRIVATE)
+    private val identityPreferences by lazy { context.getSharedPreferences("sms_identities", Context.MODE_PRIVATE) }
+    private val identities by lazy { mutableMapOf<String, SmsIdentity>() }
 
-    fun confirmedDeletion(id: String) = canDelete() && deletionReceipts.contains(id)
+    data class Deletion(val id: String, val legacyAlias: String? = null, val row: Long? = null)
 
-    fun rememberDeletions(ids: Set<String>) {
+    fun confirmedDeletion(id: String, row: Long? = null): Boolean {
+        if (!SMS_ID.matches(id) || !canDelete()) return false
+        if (deletionReceipts.contains(id)) return true
+        return row != null && deletionReceipts.all.values.any {
+            it is String && it.substringAfter(':') == "$row:$id"
+        }
+    }
+
+    fun deletedIDs(): List<String> = deletionReceipts.all.entries
+        .filter { SMS_ID.matches(it.key) }.sortedByDescending { receiptDate(it.value) }.take(HISTORY).map { it.key }
+
+    fun rememberDeletions(deletions: Collection<Deletion>) {
         val receipts = deletionReceipts.all
         val editor = deletionReceipts.edit()
         val now = System.currentTimeMillis()
+        val ids = deletions.mapTo(mutableSetOf()) { it.id }
         val evict = (receipts.size + ids.count { it !in receipts } - HISTORY).coerceAtLeast(0)
-        if (evict > 0) receipts.entries.filterNot { it.key in ids }.sortedBy { it.value as? Long ?: 0L }
+        if (evict > 0) receipts.entries.filterNot { it.key in ids }.sortedBy { receiptDate(it.value) }
             .take(evict).forEach { editor.remove(it.key) }
-        ids.forEach { editor.putLong(it, now) }
+        deletions.forEach {
+            if (it.legacyAlias == null) editor.putLong(it.id, now)
+            else editor.putString(it.id, "$now:${it.row}:${it.legacyAlias}")
+        }
         editor.commit()
     }
 
     fun findRowsForDeletion(ids: Set<String>): Map<String, Long> {
         if (!canDelete()) return emptyMap()
         val found = mutableMapOf<String, Long>()
+        val ambiguous = mutableSetOf<String>()
         query(null, null, ascending = false) { cursor ->
             var scanned = 0
             while (scanned++ < HISTORY && cursor.moveToNext()) {
-                val id = cursor.message().optString("id")
+                val (packet, legacy) = cursor.message()
+                val id = packet.getString("id")
+                if (legacy in ids && legacy != id) ambiguous.add(legacy)
                 if (id in ids) found[id] = if (id in found) 0 else cursor.getLong(5)
             }
         }
-        return found
+        return found - ambiguous
     }
 
-    fun delete(row: Long, id: String, authorized: () -> Boolean): Boolean {
-        if (row <= 0 || !id.matches(Regex("[a-f0-9]{64}")) || !canDelete()) return false
-        var deleted = false
+    fun delete(row: Long, id: String, authorized: () -> Boolean, onRemoved: (Deletion) -> Unit): Boolean {
+        if (row <= 0 || !SMS_ID.matches(id) || !canDelete()) return false
+        var confirmed = false
         query("${Sms._ID} = ?", arrayOf(row.toString()), false) { cursor ->
             if (!cursor.moveToFirst()) {
-                // A lost acknowledgement can be retried after the provider row is gone.
-                deleted = authorized() && confirmedDeletion(id)
+                confirmed = authorized() && confirmedDeletion(id, row)
                 return@query
             }
-            if (cursor.message().optString("id") != id || !authorized() || !canDelete()) return@query
+            val (packet, legacy) = cursor.message()
+            val current = packet.getString("id")
+            if ((id != current && id != legacy) || !authorized() || !canDelete()) return@query
             // AOSP's single-row URI ignores selection arguments on delete.
-            deleted = context.contentResolver.delete(Sms.CONTENT_URI,
-                "${Sms._ID} = ? AND ${Sms.TYPE} = ? AND ${Sms.DATE} = ? AND ${Sms.DATE_SENT} IS ? AND ${Sms.ADDRESS} IS ? AND ${Sms.BODY} IS ?",
+            val removed = context.contentResolver.delete(Sms.CONTENT_URI,
+                "${Sms._ID} = ? AND ${Sms.TYPE} = ? AND ${Sms.DATE} = ? AND ${Sms.DATE_SENT} IS ? AND ${Sms.ADDRESS} IS ? AND ${Sms.BODY} IS ? AND ${Sms.SUBSCRIPTION_ID} IS ?",
                 arrayOf(row.toString(), cursor.getString(4), cursor.getString(2), cursor.getString(3),
-                    cursor.getString(0), cursor.getString(1))) == 1
+                    cursor.getString(0), cursor.getString(1), cursor.getString(7))) == 1
+            if (removed) onRemoved(Deletion(current, legacy.takeIf { it != current }, row))
+            confirmed = removed
         }
-        return deleted
+        return confirmed
     }
 
     // The limit counts both received and sent messages. The pair (date, row) breaks timestamp ties.
@@ -143,16 +181,18 @@ internal class SenderSmsInbox(private val context: Context) {
         var id: String? = null
         query("${Sms._ID} = ? AND ${Sms.TYPE} = ${Sms.MESSAGE_TYPE_SENT}", arrayOf(row.toString()), false) { cursor ->
             if (cursor.moveToFirst() && RelayService.smsAddress(cursor.getString(0).orEmpty()) == number &&
-                cursor.getString(1) == body) id = cursor.message().optString("id")
+                cursor.getString(1) == body) id = cursor.message().first.getString("id")
         }
         return id
     }
 
     fun mark(row: Long, id: String, read: Boolean, stillConnected: () -> Boolean): Boolean {
-        if (!canWrite() || row <= 0 || !id.matches(Regex("[a-f0-9]{64}"))) return false
+        if (!canWrite() || row <= 0 || !SMS_ID.matches(id)) return false
         var matched = false
         query("${Sms._ID} = ? AND ${Sms.TYPE} = ${Sms.MESSAGE_TYPE_INBOX}", arrayOf(row.toString()), false) { cursor ->
-            if (!cursor.moveToFirst() || cursor.message().optString("id") != id) return@query
+            if (!cursor.moveToFirst()) return@query
+            val (packet, legacy) = cursor.message()
+            if (packet.getString("id") != id && legacy != id) return@query
             val values = ContentValues().apply {
                 put(Sms.READ, if (read) 1 else 0)
                 if (read) put(Sms.SEEN, 1)
@@ -168,7 +208,8 @@ internal class SenderSmsInbox(private val context: Context) {
     }
 
     private fun query(selection: String?, args: Array<String>?, ascending: Boolean,
-                      columns: Array<String> = arrayOf(Sms.ADDRESS, Sms.BODY, Sms.DATE, Sms.DATE_SENT, Sms.TYPE, Sms._ID, Sms.READ),
+                      columns: Array<String> = arrayOf(Sms.ADDRESS, Sms.BODY, Sms.DATE, Sms.DATE_SENT, Sms.TYPE, Sms._ID, Sms.READ,
+                          Sms.SUBSCRIPTION_ID),
                       read: (Cursor) -> Unit) {
         val order = if (ascending) "ASC" else "DESC"
         context.contentResolver.query(Sms.CONTENT_URI,
@@ -176,31 +217,118 @@ internal class SenderSmsInbox(private val context: Context) {
             "${Sms.TYPE} IN (?, ?)" + (selection?.let { " AND ($it)" } ?: ""),
             arrayOf(Sms.MESSAGE_TYPE_INBOX.toString(), Sms.MESSAGE_TYPE_SENT.toString()) + args.orEmpty(),
             "${Sms.DATE} $order, ${Sms._ID} $order"
-        )?.use(read) ?: error("SMS provider unavailable")
+        )?.use {
+            try { read(it) } finally { saveIdentities() }
+        } ?: error("SMS provider unavailable")
     }
 
     private fun Cursor.positionKey() = SmsCursor(getLong(2), getLong(5))
 
-    private fun Cursor.syncMessage(includeRow: Boolean): JSONObject = message().apply {
+    private fun Cursor.syncMessage(includeRow: Boolean): JSONObject = message().first.apply {
         put("read", getInt(6) != 0)
         if (includeRow) put("row", getLong(5))
     }
 
-    private fun Cursor.message(): JSONObject {
+    private fun Cursor.message(): Pair<JSONObject, String> {
         val date = getLong(2)
         val incoming = getInt(4) == Sms.MESSAGE_TYPE_INBOX
         val originalTime = if (incoming) getLong(3).takeIf { it > 0 } ?: date else date
-        return PhoneData.message(getString(0).orEmpty(), getString(1).orEmpty(), date, if (incoming) "in" else "out", originalTime)
+        val sim = if (isNull(7)) null else SimRoutes.subscriptionID(getInt(7))
+        val packet = PhoneData.message(getString(0).orEmpty(), getString(1).orEmpty(), date,
+            if (incoming) "in" else "out", originalTime)
+        val legacy = identify(packet, sim, date)
+        return packet to legacy
+    }
+
+    fun liveMessage(address: String, body: String, date: Long, originalTime: Long, sim: Int?): JSONObject {
+        val packet = PhoneData.message(address, body, date, "in", originalTime)
+        identify(packet, sim, date)
+        saveIdentities()
+        return packet.put("read", false)
+    }
+
+    // Keep the first known subscription under the legacy digest. A second subscription gets a stable
+    // variant even after the first row is deleted or the app restarts.
+    private fun identify(packet: JSONObject, sim: Int?, date: Long): String {
+        val legacy = packet.getString("id")
+        if (sim != null) {
+            val saved = identities[legacy] ?: SmsIdentity.decode(identityPreferences.getString(legacy, null))
+            val identity = saved ?: SmsIdentity(sim, date, false)
+            val collision = identity.primarySim != sim
+            if (saved == null || collision && !identity.collision) identities[legacy] = identity.copy(collision = collision)
+            packet.put("id", smsSubscriptionID(legacy, sim, identity.primarySim))
+        }
+        return legacy
+    }
+
+    private fun saveIdentities() {
+        if (identities.isEmpty()) return
+        val editor = identityPreferences.edit()
+        val all = identityPreferences.all
+        val evict = (all.size + identities.keys.count { it !in all } - HISTORY).coerceAtLeast(0)
+        if (evict > 0) {
+            // shortcut: prioritize known collisions within the SMS history window, extend storage for larger imports.
+            all.entries.filterNot { it.key in identities }.map { it.key to SmsIdentity.decode(it.value as? String) }
+                .sortedWith(compareBy({ it.second?.collision == true }, { it.second?.date ?: 0L }))
+                .take(evict).forEach { editor.remove(it.first) }
+        }
+        identities.forEach { (id, identity) -> editor.putString(id, identity.encode()) }
+        editor.apply()
+        identities.clear()
+    }
+
+    private data class SmsIdentity(val primarySim: Int, val date: Long, val collision: Boolean) {
+        fun encode() = "$primarySim:$date:${if (collision) 1 else 0}"
+
+        companion object {
+            fun decode(value: String?): SmsIdentity? {
+                val parts = value?.split(':', limit = 3) ?: return null
+                val sim = parts.firstOrNull()?.toIntOrNull() ?: return null
+                val date = parts.getOrNull(1)?.toLongOrNull() ?: return null
+                return SmsIdentity(sim, date, parts.getOrNull(2) == "1")
+            }
+        }
     }
 
     companion object {
+        fun deleteAccessCommand(packageName: String, uid: Int): String {
+            require(packageName == "app.ezcall.android" && uid >= Process.FIRST_APPLICATION_UID)
+            return "cmd appops set --user ${uid / 100_000} $packageName WRITE_SMS allow"
+        }
+
         private fun deletionPreferences(context: Context) = context.getSharedPreferences("sharing", Context.MODE_PRIVATE)
         fun deletionEnabled(context: Context) = deletionPreferences(context).getBoolean("remote_sms_delete", false)
         fun allowDeletion(context: Context, enabled: Boolean) {
             deletionPreferences(context).edit().putBoolean("remote_sms_delete", enabled).apply()
+            RelayService.smsDeletionAccessChanged()
         }
 
         const val HISTORY = 5_000
         private val SMS_RECHECK_WINDOW_MS = TimeUnit.HOURS.toMillis(6)
+        private val SMS_ID = Regex("[a-f0-9]{64}")
+        private fun receiptDate(value: Any?): Long =
+            (value as? Long) ?: (value as? String)?.substringBefore(':')?.toLongOrNull() ?: 0L
+    }
+}
+
+internal fun smsSubscriptionID(legacyID: String, sim: Int, primarySim: Int): String =
+    if (sim == primarySim) legacyID else MessageDigest.getInstance("SHA-256")
+        .digest("$legacyID:sim:$sim".toByteArray()).joinToString("") { "%02x".format(it) }
+
+internal enum class SmsDeleteGrant { GRANTED, NEEDS_CONNECT_PORT, WIRELESS_UNAVAILABLE, DENIED }
+
+internal fun grantSmsDeleteAccess(shizuku: (() -> Unit)?, wireless: (() -> Unit)?, discoverPort: Boolean,
+                                  hasAccess: () -> Boolean): SmsDeleteGrant {
+    if (hasAccess()) return SmsDeleteGrant.GRANTED
+    if (shizuku != null) {
+        runCatching(shizuku)
+        if (hasAccess()) return SmsDeleteGrant.GRANTED
+    }
+    val failure = wireless?.let { runCatching(it).exceptionOrNull() }
+    return when {
+        hasAccess() -> SmsDeleteGrant.GRANTED
+        discoverPort && failure is LocalAdb.PortNotFound -> SmsDeleteGrant.NEEDS_CONNECT_PORT
+        failure is IOException -> SmsDeleteGrant.WIRELESS_UNAVAILABLE
+        else -> SmsDeleteGrant.DENIED
     }
 }

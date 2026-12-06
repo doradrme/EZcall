@@ -15,6 +15,7 @@ import android.provider.CallLog.Calls
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.ContactsContract.Data
 import android.provider.ContactsContract.RawContacts
+import android.provider.Telephony.Sms
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONArray
@@ -63,7 +64,10 @@ class SenderDataSyncTest {
                         }
                     }
                 } else {
-                    for (id in 1..101) addRow(arrayOf<Any>("1234567", "Text", id * 1_000L, 1, 0, id, 1))
+                    for (id in 1..101) {
+                        val type = if (id <= 2) Sms.MESSAGE_TYPE_INBOX else Sms.MESSAGE_TYPE_SENT
+                        addRow(arrayOf<Any>("1234567", "Text", id * 1_000L, 1, type, id, 1, if (id == 2) 2 else 1))
+                    }
                 }
             }
         }
@@ -78,6 +82,10 @@ class SenderDataSyncTest {
         try {
             for (feature in listOf(Feature.CALLS, Feature.CALL_HISTORY, Feature.SMS)) feature.allow(context, true)
             val phone = PhoneData(context)
+            val live = (1..2).map { sim ->
+                SenderSmsInbox(context).liveMessage("1234567", "Text", sim * 1_000L, 1, sim).getString("id")
+            }
+            assertEquals(2, live.toSet().size)
             fun sync(limit: Any?, version: String? = null) =
                 phone.snapshot("fixture", SmsCursor.START, null, false, true to false, true, version, callHistoryLimit(limit))
             fun rows(snapshot: List<JSONObject>) = snapshot.filter { it.getString("type") == "calls_batch" }
@@ -86,6 +94,11 @@ class SenderDataSyncTest {
                     List(items.length(), items::getJSONObject)
                 }
             val expanded = sync(CALL_HISTORY_LIMIT)
+            val synced = expanded.filter { it.getString("type") == "sms_batch" }.flatMap { batch ->
+                val items = batch.getJSONArray("items")
+                (0 until items.length()).map { items.getJSONObject(it).getString("id") }
+            }
+            assertEquals(live, synced.take(2))
             assertTrue(expanded.last().getBoolean("moreSMS"))
             assertEquals("calls_batch", expanded[1].getString("type"))
             assertEquals(500, rows(expanded).size)
@@ -94,8 +107,22 @@ class SenderDataSyncTest {
             assertEquals(100, rows(sync(null)).size)
             assertEquals(100, rows(sync("500")).size)
             assertFalse(rows(sync(null)).any { it.has("disposition") })
+
+            val deleted = (1..105).map { SenderSmsInbox.Deletion(it.toString(16).padStart(64, '0')) }
+            SenderSmsInbox(context).rememberDeletions(deleted)
+            fun tombstones(since: SmsCursor?, sharing: Boolean, capable: Boolean) =
+                phone.snapshot("fixture", since, null, smsWorkflow = false, sharing = sharing to false,
+                    smsTombstones = capable).filter { it.getString("type") == "sms_deleted_batch" }
+            assertTrue(tombstones(null, sharing = false, capable = true).isEmpty())
+            assertTrue(tombstones(null, sharing = true, capable = false).isEmpty())
+            assertTrue(tombstones(SmsCursor.START, sharing = true, capable = true).isEmpty())
+            val batches = tombstones(null, sharing = true, capable = true)
+            assertEquals(listOf(100, 5), batches.map { it.getJSONArray("ids").length() })
+            assertTrue(batches.all { it.getString("id") == "fixture" })
         } finally {
             target.deleteSharedPreferences("$prefix-sharing")
+            target.deleteSharedPreferences("$prefix-sms_deletion_receipts")
+            target.deleteSharedPreferences("$prefix-sms_identities")
         }
     }
 

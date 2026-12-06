@@ -198,11 +198,17 @@
     <string name="s_linked_call_notice_detail">Mostra una notifica di chiamata in arrivo con Rispondi e Rifiuta mentre un ricevitore è connesso.</string>
     <string name="s_remote_sms_delete">Consenti ai ricevitori di eliminare SMS</string>
     <string name="s_remote_sms_delete_detail">I ricevitori associati possono eliminare definitivamente gli SMS selezionati da questo telefono.</string>
-    <string name="s_remote_sms_delete_setup">Completa prima la configurazione del debug wireless su questo telefono.</string>
-    <string name="s_remote_sms_delete_confirm">Consenti a EZcall di modificare gli SMS tramite il debug wireless di questo telefono. L’app di messaggistica attuale resta selezionata.</string>
+    <string name="s_remote_sms_delete_setup">Abbina EZcall al debug wireless di questo telefono oppure avvia Shizuku e autorizza EZcall da lì.</string>
+    <string name="s_remote_sms_delete_confirm">Consenti a EZcall di modificare gli SMS affinché i ricevitori abbinati possano eliminare definitivamente i messaggi selezionati. L’app di messaggistica attuale resta selezionata.</string>
+    <string name="s_remote_sms_delete_connect_failed">EZcall non è riuscito a collegarsi al debug wireless. Verifica che sia attivo e che EZcall compaia tra i dispositivi abbinati.</string>
     <string name="s_remote_sms_delete_unavailable">Android non ha consentito di eliminare gli SMS.</string>
     <string name="s_connection_report_notice">Questo report invia dati tecnici sul telefono e sulla connessione al server di EZcall. Non include informazioni private come numeri di telefono, contatti, contenuto dei messaggi o audio delle chiamate. EZcall lo usa solo per migliorare l’app.</string>
     <string name="s_connection_report_acknowledge">Ho capito</string>
     <string name="s_connection_report_sent">Report di connessione inviato.</string>
     <string name="s_connection_report_send_failed">Impossibile inviare il report di connessione. Controlla la connessione a Internet e riprova.</string>
+    <string name="s_test_legacy_links">Questo test può verificare solo l’autenticazione dei ricevitori connessi.</string>
+    <string name="s_test_mixed_links">Viene testato un ricevitore compatibile. I ricevitori meno recenti vengono ignorati.</string>
+    <string name="s_test_manual_playback">Riproduzione confermata manualmente</string>
+    <string name="s_test_manual_result">Riproduzione ed eco confermati manualmente</string>
+    <string name="s_test_confirm_echo">Ho sentito la mia voce sul ricevitore</string>
 </resources>

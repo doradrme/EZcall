@@ -203,11 +203,17 @@
     <string name="s_linked_call_notice_detail">Show an incoming call notification with Answer and Decline while a receiver is connected.</string>
     <string name="s_remote_sms_delete">Allow receivers to delete SMS</string>
     <string name="s_remote_sms_delete_detail">Paired receivers can permanently delete selected SMS from this phone.</string>
-    <string name="s_remote_sms_delete_setup">Complete Wireless debugging setup on this phone first.</string>
-    <string name="s_remote_sms_delete_confirm">Grant EZcall access to change the SMS inbox through this phone’s Wireless debugging setup. The current messaging app stays selected.</string>
+    <string name="s_remote_sms_delete_setup">Pair EZcall with Wireless debugging on this phone, or start Shizuku and allow EZcall in it.</string>
+    <string name="s_remote_sms_delete_confirm">Allow EZcall to modify the SMS inbox so paired receivers can permanently delete selected messages. Your current messaging app stays selected.</string>
+    <string name="s_remote_sms_delete_connect_failed">EZcall couldn’t connect to Wireless debugging. Check that it’s on and that EZcall appears under Paired devices.</string>
     <string name="s_remote_sms_delete_unavailable">Android did not grant access to delete SMS.</string>
     <string name="s_connection_report_notice">This report sends technical details about your phone and connection to the EZcall server. It doesn’t include private information such as phone numbers, contacts, message contents or call audio. EZcall uses it only to improve the app.</string>
     <string name="s_connection_report_acknowledge">Got it</string>
     <string name="s_connection_report_sent">Connection report sent.</string>
     <string name="s_connection_report_send_failed">Couldn’t send the connection report. Check your internet connection and try again.</string>
+    <string name="s_test_legacy_links">The connected receivers support authentication only in this test.</string>
+    <string name="s_test_mixed_links">One compatible receiver is tested. Older receivers are skipped.</string>
+    <string name="s_test_manual_playback">Playback confirmed manually</string>
+    <string name="s_test_manual_result">Playback and echo confirmed manually</string>
+    <string name="s_test_confirm_echo">I heard my voice on the receiver</string>
 </resources>

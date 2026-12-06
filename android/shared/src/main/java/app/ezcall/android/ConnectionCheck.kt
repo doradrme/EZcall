@@ -49,6 +49,7 @@ internal data class LinkAttempt(val signal: LinkSignal, val elapsedMs: Long, val
 internal object ConnectionCheck {
     private val handler = Handler(Looper.getMainLooper())
     private var send: ((String) -> Boolean)? = null
+    private var authenticatedOnly: (() -> Boolean)? = null
     private var reconnect: (() -> Unit)? = null
     private var changed: (() -> Unit)? = null
     private var request: String? = null
@@ -63,12 +64,14 @@ internal object ConnectionCheck {
     val stage get() = if (request != null) LinkStage.ROUND_TRIP else last.stage
 
     fun start(context: Context, role: String, nearby: Boolean, blocked: LinkIssue?,
-              ping: (String) -> Boolean, reconnect: () -> Unit, changed: () -> Unit) {
+              ping: (String) -> Boolean, reconnect: () -> Unit,
+              authenticatedOnly: (() -> Boolean)? = null, changed: () -> Unit) {
         if (running) return
         results.clear()
         profile = profile(context, role, nearby)
         this.changed = changed
         send = ping
+        this.authenticatedOnly = authenticatedOnly
         this.reconnect = reconnect
         begin()
         if (blocked != null) finish(LinkSignal(LinkStage.PREREQUISITES, blocked), retry = false) else poll.run()
@@ -95,7 +98,9 @@ internal object ConnectionCheck {
         return (lines + progress).takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
 
-    fun report(): ByteArray? = profile?.takeIf { !running && results.isNotEmpty() }?.let {
+    fun report(): ByteArray? = profile?.takeIf {
+        !running && results.isNotEmpty() && results.all { it.signal.issue != null || it.signal.stage == LinkStage.ROUND_TRIP }
+    }?.let {
         JSONObject().put("schema", 2).put("test", it).put("attempts", JSONArray(results.map(LinkAttempt::json)))
             .toString().toByteArray(Charsets.UTF_8)
     }
@@ -104,6 +109,10 @@ internal object ConnectionCheck {
         override fun run() {
             val ping = send ?: return
             if (request == null) {
+                if (authenticatedOnly?.invoke() == true) {
+                    finish(LinkSignal(LinkStage.AUTHENTICATION), retry = false)
+                    return
+                }
                 val id = UUID.randomUUID().toString()
                 if (runCatching { ping(id) }.getOrElse {
                         signal(LinkStage.ROUND_TRIP, LinkIssue.SEND_FAILED)
@@ -147,6 +156,7 @@ internal object ConnectionCheck {
             handler.post(poll)
         } else {
             send = null
+            authenticatedOnly = null
             reconnect = null
             val listener = changed
             changed = null

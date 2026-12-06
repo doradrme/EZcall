@@ -684,7 +684,8 @@ internal class Peripheral(
                 ?: bluetoothPeerLabel(runCatching { connection.device.name }.getOrNull())
             val credential = checkNotNull(connection.credential)
             require(readyPeer(credential.id) == null)
-            val link = ReceiverLink(credential.id)
+            val link = ReceiverLink(credential.id, supportsPingReply = message.opt("ping_reply") == "1",
+                supportsSmsTombstones = message.opt("sms_tombstones") == "1")
             try {
                 require(onReady(credential, link, next, receiverName))
             } finally {

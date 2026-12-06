@@ -203,11 +203,17 @@
     <string name="s_linked_call_notice_detail">وقتی گیرنده وصل است، تماس ورودی با اعلان دارای دکمه‌های پاسخ و رد نمایش داده می‌شود.</string>
     <string name="s_remote_sms_delete">اجازهٔ حذف پیامک به گیرنده‌ها</string>
     <string name="s_remote_sms_delete_detail">گیرنده‌های جفت‌شده می‌توانند پیامک‌های انتخاب‌شده را برای همیشه از این گوشی حذف کنند.</string>
-    <string name="s_remote_sms_delete_setup">ابتدا اشکال‌زدایی بی‌سیم را روی همین گوشی راه‌اندازی کنید.</string>
-    <string name="s_remote_sms_delete_confirm">به EZcall از طریق اشکال‌زدایی بی‌سیم همین گوشی اجازهٔ تغییر صندوق پیامک بدهید. برنامهٔ پیام‌رسان پیش‌فرض عوض نمی‌شود.</string>
+    <string name="s_remote_sms_delete_setup">ایزی‌کال را در اشکال‌زدایی بی‌سیم همین گوشی جفت کنید، یا Shizuku را اجرا کنید و به ایزی‌کال در آن مجوز بدهید.</string>
+    <string name="s_remote_sms_delete_confirm">به ایزی‌کال اجازه دهید صندوق پیامک را تغییر دهد تا گیرنده‌های جفت‌شده بتوانند پیامک‌های انتخابی را برای همیشه حذف کنند. برنامهٔ پیام‌رسان فعلی همچنان پیش‌فرض می‌ماند.</string>
+    <string name="s_remote_sms_delete_connect_failed">ایزی‌کال به اشکال‌زدایی بی‌سیم وصل نشد. بررسی کنید روشن باشد و ایزی‌کال در فهرست دستگاه‌های جفت‌شده باشد.</string>
     <string name="s_remote_sms_delete_unavailable">اندروید اجازهٔ حذف پیامک را نداد.</string>
     <string name="s_connection_report_notice">این گزارش اطلاعات فنی گوشی و اتصال را به سرور ایزی‌کال می‌فرستد. اطلاعات خصوصی مثل شمارهٔ تلفن، مخاطبان، متن پیام‌ها یا صدای تماس در آن نیست. ایزی‌کال از این گزارش فقط برای بهبود برنامه استفاده می‌کند.</string>
     <string name="s_connection_report_acknowledge">باشه قبوله</string>
     <string name="s_connection_report_sent">گزارش اتصال ارسال شد.</string>
     <string name="s_connection_report_send_failed">گزارش اتصال ارسال نشد. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.</string>
+    <string name="s_test_legacy_links">در این آزمون، فقط احراز هویت گیرنده‌های متصل قابل بررسی است.</string>
+    <string name="s_test_mixed_links">آزمون روی یک گیرندهٔ سازگار انجام می‌شود. گیرنده‌های قدیمی آزموده نمی‌شوند.</string>
+    <string name="s_test_manual_playback">پخش به‌صورت دستی تأیید شد</string>
+    <string name="s_test_manual_result">پخش و بازگشت صدا به‌صورت دستی تأیید شد</string>
+    <string name="s_test_confirm_echo">صدایم را از گیرنده شنیدم</string>
 </resources>

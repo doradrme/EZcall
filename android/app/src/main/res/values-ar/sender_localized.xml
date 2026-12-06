@@ -201,11 +201,17 @@
     <string name="s_linked_call_notice_detail">إظهار إشعار للمكالمة الواردة مع خياري الرد والرفض عند اتصال جهاز استقبال.</string>
     <string name="s_remote_sms_delete">السماح لأجهزة الاستقبال بحذف الرسائل</string>
     <string name="s_remote_sms_delete_detail">يمكن لأجهزة الاستقبال المقترنة حذف الرسائل المحددة نهائيًا من هذا الهاتف.</string>
-    <string name="s_remote_sms_delete_setup">أكمِل إعداد التصحيح اللاسلكي على هذا الهاتف أولًا.</string>
-    <string name="s_remote_sms_delete_confirm">امنح EZcall إذن تعديل صندوق الرسائل عبر التصحيح اللاسلكي على هذا الهاتف. سيبقى تطبيق المراسلة الحالي محددًا.</string>
+    <string name="s_remote_sms_delete_setup">أقرِن EZcall بالتصحيح اللاسلكي على هذا الهاتف، أو شغّل Shizuku وامنح EZcall الإذن فيه.</string>
+    <string name="s_remote_sms_delete_confirm">اسمح لـ EZcall بتعديل صندوق الرسائل حتى تتمكن الأجهزة المقترنة من حذف الرسائل المحددة نهائيًا. سيظل تطبيق المراسلة الحالي محددًا.</string>
+    <string name="s_remote_sms_delete_connect_failed">تعذّر اتصال EZcall بالتصحيح اللاسلكي. تأكد من تشغيله وظهور EZcall ضمن الأجهزة المقترنة.</string>
     <string name="s_remote_sms_delete_unavailable">لم يمنح Android إذن حذف الرسائل.</string>
     <string name="s_connection_report_notice">يرسل هذا التقرير تفاصيل تقنية عن هاتفك واتصالك إلى خادم EZcall. ولا يتضمن معلومات خاصة مثل أرقام الهواتف أو جهات الاتصال أو محتوى الرسائل أو صوت المكالمات. يستخدم EZcall هذا التقرير فقط لتحسين التطبيق.</string>
     <string name="s_connection_report_acknowledge">فهمت</string>
     <string name="s_connection_report_sent">تم إرسال تقرير الاتصال.</string>
     <string name="s_connection_report_send_failed">تعذّر إرسال تقرير الاتصال. تحقق من اتصال الإنترنت وحاول مرة أخرى.</string>
+    <string name="s_test_legacy_links">يمكن لهذا الاختبار التحقق من مصادقة أجهزة الاستقبال المتصلة فقط.</string>
+    <string name="s_test_mixed_links">يُختبر جهاز استقبال متوافق واحد. تُتخطى أجهزة الاستقبال الأقدم.</string>
+    <string name="s_test_manual_playback">تم تأكيد التشغيل يدويًا</string>
+    <string name="s_test_manual_result">تم تأكيد التشغيل والصدى يدويًا</string>
+    <string name="s_test_confirm_echo">سمعت صوتي على جهاز الاستقبال</string>
 </resources>

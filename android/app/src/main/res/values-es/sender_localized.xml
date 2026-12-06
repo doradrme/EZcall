@@ -198,11 +198,17 @@
     <string name="s_linked_call_notice_detail">Mostrar una notificación con opciones para contestar o rechazar mientras haya un receptor conectado.</string>
     <string name="s_remote_sms_delete">Permitir que los receptores eliminen SMS</string>
     <string name="s_remote_sms_delete_detail">Los receptores vinculados pueden eliminar permanentemente los SMS seleccionados de este teléfono.</string>
-    <string name="s_remote_sms_delete_setup">Completa primero la configuración de depuración inalámbrica en este teléfono.</string>
-    <string name="s_remote_sms_delete_confirm">Permite a EZcall modificar la bandeja de SMS mediante la depuración inalámbrica de este teléfono. Se conservará la aplicación de mensajes actual.</string>
+    <string name="s_remote_sms_delete_setup">Vincula EZcall con la depuración inalámbrica de este teléfono o inicia Shizuku y autoriza EZcall allí.</string>
+    <string name="s_remote_sms_delete_confirm">Permite que EZcall modifique la bandeja de SMS para que los receptores vinculados puedan eliminar los mensajes seleccionados de forma permanente. Se conservará la aplicación de mensajes actual.</string>
+    <string name="s_remote_sms_delete_connect_failed">EZcall no pudo conectarse a la depuración inalámbrica. Comprueba que esté activada y que EZcall aparezca en Dispositivos vinculados.</string>
     <string name="s_remote_sms_delete_unavailable">Android no permitió eliminar SMS.</string>
     <string name="s_connection_report_notice">Este informe envía datos técnicos sobre tu teléfono y la conexión al servidor de EZcall. No incluye información privada como números de teléfono, contactos, contenido de mensajes ni audio de llamadas. EZcall lo usa solo para mejorar la aplicación.</string>
     <string name="s_connection_report_acknowledge">Entendido</string>
     <string name="s_connection_report_sent">Informe de conexión enviado.</string>
     <string name="s_connection_report_send_failed">No se pudo enviar el informe de conexión. Comprueba tu conexión a internet e inténtalo de nuevo.</string>
+    <string name="s_test_legacy_links">En esta prueba solo se puede verificar la autenticación de los receptores conectados.</string>
+    <string name="s_test_mixed_links">Se prueba un receptor compatible. Se omiten los receptores antiguos.</string>
+    <string name="s_test_manual_playback">Reproducción confirmada manualmente</string>
+    <string name="s_test_manual_result">Reproducción y eco confirmados manualmente</string>
+    <string name="s_test_confirm_echo">Oí mi voz en el receptor</string>
 </resources>

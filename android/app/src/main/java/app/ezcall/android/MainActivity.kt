@@ -116,6 +116,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private var audioBusy = false
+    private var smsDeletionGrantInFlight = false
     private var connectionReporting = false
     internal var uploadConnectionReport = ConnectionReport::upload
     private var cancelUsbSetup: (() -> Unit)? = null
@@ -990,7 +991,7 @@ class MainActivity : AppCompatActivity() {
         if (!inGuide && Feature.SMS.active(this)) {
             panel.addView(surfaceCard(sharingToggle(getString(R.string.s_remote_sms_delete),
                 getString(R.string.s_remote_sms_delete_detail),
-                enabled = true, checked = SenderSmsInbox.deletionEnabled(this), change = ::allowRemoteSmsDeletion)),
+                enabled = !smsDeletionGrantInFlight, checked = SenderSmsInbox(this).canDelete(), change = ::allowRemoteSmsDeletion)),
                 space(top = 8))
         }
         addSharingActions(panel, inGuide)
@@ -1000,18 +1001,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun allowRemoteSmsDeletion(enabled: Boolean) {
+        if (smsDeletionGrantInFlight) return
         if (!enabled) {
             SenderSmsInbox.allowDeletion(this, false)
-            refreshSharing()
+            renderSharing()
             return
         }
         val inbox = SenderSmsInbox(this)
         if (inbox.hasDeleteAccess()) {
             SenderSmsInbox.allowDeletion(this, true)
-            refreshSharing()
+            renderSharing()
             return
         }
-        if (!LocalAdb.hasVerifiedSetup(this)) {
+        if (!inbox.canTryWirelessDeletion() && !ShizukuAudioLauncher.authorized()) {
             android.widget.Toast.makeText(this, R.string.s_remote_sms_delete_setup, android.widget.Toast.LENGTH_LONG).show()
             renderSharing()
             return
@@ -1019,24 +1021,31 @@ class MainActivity : AppCompatActivity() {
         ModalSheetBuilder(this).setTitle(R.string.s_remote_sms_delete)
             .setMessage(R.string.s_remote_sms_delete_confirm)
             .setNegativeButton(android.R.string.cancel) { _, _ -> renderSharing() }
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                Thread {
-                    val granted = runCatching {
-                        // Only the Sender owner can grant this app-op using the existing verified local ADB connection.
-                        val app = packageName
-                        check(app.matches(Regex("[A-Za-z0-9_.]+")))
-                        val user = android.os.Process.myUid() / 100_000
-                        LocalAdb.shell(this, "cmd appops set --user $user $app WRITE_SMS allow")
-                        inbox.hasDeleteAccess()
-                    }.getOrDefault(false)
-                    SenderSmsInbox.allowDeletion(this, granted)
-                    runOnUiThread {
-                        if (!granted) android.widget.Toast.makeText(this, R.string.s_remote_sms_delete_unavailable,
-                            android.widget.Toast.LENGTH_LONG).show()
-                        refreshSharing()
-                    }
-                }.start()
-            }.show().setOnCancelListener { renderSharing() }
+            .setPositiveButton(android.R.string.ok) { _, _ -> grantRemoteSmsDeletion() }
+            .show().setOnCancelListener { renderSharing() }
+    }
+
+    private fun grantRemoteSmsDeletion(port: Int? = null) {
+        if (smsDeletionGrantInFlight || !Feature.SMS.active(this)) return
+        smsDeletionGrantInFlight = true
+        renderSharing()
+        val context = applicationContext
+        Thread {
+            val result = runCatching { SenderSmsInbox(context).requestDeleteAccess(port) }.getOrDefault(SmsDeleteGrant.DENIED)
+            SenderSmsInbox.allowDeletion(context, result == SmsDeleteGrant.GRANTED)
+            runOnUiThread {
+                smsDeletionGrantInFlight = false
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                renderSharing()
+                renderAudio()
+                when (result) {
+                    SmsDeleteGrant.GRANTED -> Unit
+                    SmsDeleteGrant.NEEDS_CONNECT_PORT -> showConnectPort(::grantRemoteSmsDeletion)
+                    SmsDeleteGrant.WIRELESS_UNAVAILABLE -> alert(getString(R.string.s_remote_sms_delete_connect_failed))
+                    SmsDeleteGrant.DENIED -> alert(getString(R.string.s_remote_sms_delete_unavailable))
+                }
+            }
+        }.start()
     }
 
     private fun renderAdvancedSharing(panel: LinearLayout) {
@@ -1366,12 +1375,15 @@ class MainActivity : AppCompatActivity() {
                     val heading = when {
                         waiting -> R.string.s_test_waiting_receiver
                         test.verified -> R.string.ez_test_auto_passed
+                        test.echoConfirmedManually -> R.string.s_test_manual_result
+                        test.playbackConfirmedManually -> R.string.s_test_manual_playback
                         else -> test.stage.label
                     }
                     card.addView(sectionTitle(getString(heading), R.style.TextAppearance_ezcall_TitleLarge).apply {
                         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
                     }, space(top = 12))
                     if (test.inProgress) card.addView(body(getString(R.string.s_simulate_wait)), space(top = 8))
+                    card.addManualEchoConfirmation(test)
                     panel.addView(surfaceCard(card, accent = test.verified), space())
                     panel.addView(surfaceCard(settingsRow(R.drawable.ic_sender_check, getString(R.string.s_test_report),
                         getString(R.string.s_test_report_detail), action = ::openReport).view), space(top = 12))
@@ -1393,6 +1405,8 @@ class MainActivity : AppCompatActivity() {
         }
         val outcome = when {
             test.verified -> R.string.ez_test_auto_passed
+            test.echoConfirmedManually -> R.string.s_test_manual_result
+            test.playbackConfirmedManually -> R.string.s_test_manual_playback
             test.stage == TestCallReport.Stage.FINISHED -> R.string.ez_test_auto_incomplete
             else -> test.stage.label
         }
@@ -1422,6 +1436,7 @@ class MainActivity : AppCompatActivity() {
         panel.addView(surfaceCard(report).apply {
             if (test.verified) setCardBackgroundColor(getColor(R.color.sender_hero_blue))
         }, space())
+        panel.addManualEchoConfirmation(test)
         if (!test.audioStarted) return
         val live = test.stage == TestCallReport.Stage.AUDIO
         RelayState.testLog?.let { log ->
@@ -1743,7 +1758,7 @@ class MainActivity : AppCompatActivity() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                 (display.error == R.string.s_audio_port_missing || display.error == R.string.s_audio_failure)) {
                 rows.add(settingsRow(R.drawable.ic_bluetooth, getString(R.string.s_audio_enter_port),
-                    getString(R.string.s_audio_port_help), enabled = !display.busy, action = ::showAudioPort))
+                    getString(R.string.s_audio_port_help), enabled = !display.busy) { showConnectPort { setupAudio(it) } })
             }
             rows.add(settingsRow(R.drawable.ic_devices, getString(R.string.s_ui_usb_method),
                 getString(R.string.s_audio_usb_detail), enabled = !display.busy, action = ::setupUsbAudio))
@@ -2029,9 +2044,23 @@ class MainActivity : AppCompatActivity() {
         RealCallAudioTest.Result.UNAVAILABLE -> R.string.s_real_audio_unavailable
     }
 
+    private fun LinearLayout.addManualEchoConfirmation(test: TestCallReport) {
+        if (test.canConfirmEchoManually) {
+            addView(textButton(getString(R.string.s_test_confirm_echo), RelayService.Companion::confirmTestEchoManually),
+                space(top = 8))
+        }
+    }
+
     private fun addConnectionReport(panel: LinearLayout) {
+        val links = RelayService.connectionTestLinks()
+        val compatibility = when {
+            links.none { !it.supportsPingReply } -> null
+            connectionTestTarget(links) == null -> R.string.s_test_legacy_links
+            else -> R.string.s_test_mixed_links
+        }
+        val detail = ConnectionCheck.detail(this) ?: getString(R.string.ez_link_check_hint)
         panel.addView(settingsGroup(settingsRow(R.drawable.ic_bluetooth, getString(R.string.ez_link_check_title),
-            ConnectionCheck.detail(this) ?: getString(R.string.ez_link_check_hint),
+            compatibility?.let { "$detail\n${getString(it)}" } ?: detail,
             enabled = !ConnectionCheck.running, action = ::testConnection)), space(top = 16))
         ConnectionCheck.report()?.let { report ->
             panel.addView(textButton(getString(R.string.ez_link_check_send)) { confirmConnectionTestReport(report) },
@@ -2055,7 +2084,9 @@ class MainActivity : AppCompatActivity() {
             else -> null
         }
         ConnectionCheck.start(applicationContext, "sender", nearby, blocked, RelayService.Companion::connectionTestPing,
-            RelayService.Companion::retryConnectionTest) { RelayState.listener?.invoke(RelayState.current) }
+            RelayService.Companion::retryConnectionTest, authenticatedOnly = {
+                RelayService.connectionTestLinks().let { it.isNotEmpty() && connectionTestTarget(it) == null }
+            }) { renderLink(RelayState.current) }
     }
 
     private fun sendConnectionReport() {
@@ -2188,7 +2219,7 @@ class MainActivity : AppCompatActivity() {
         moveTo(if (PairedReceivers.exists(this)) Step.AUDIO else Step.LINK)
     }
 
-    private fun showAudioPort() {
+    private fun showConnectPort(usePort: (Int) -> Unit) {
         val input = TextInputEditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             minimumHeight = dp(48)
@@ -2209,7 +2240,7 @@ class MainActivity : AppCompatActivity() {
             if (port == null) field.error = getString(R.string.s_audio_port_invalid)
             else {
                 dialog.dismiss()
-                setupAudio(port)
+                usePort(port)
             }
         }
     }

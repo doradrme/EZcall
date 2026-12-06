@@ -131,6 +131,30 @@ internal object AudioBridge {
 
     class QueuedPcm(val bytes: ByteArray, val queuedAt: Long, val wifi: Boolean = false)
 
+    class UplinkFrames {
+        private var tail: QueuedPcm? = null
+
+        fun append(pcm: ByteArray, receivedAt: Long, now: Long): List<ByteArray> {
+            val prefix = tail?.takeIf { now - it.queuedAt < LIVE_QUEUE_MS }
+            val bytes = if (prefix == null) pcm else prefix.bytes + pcm
+            val frames = bytes.size / FRAME_BYTES
+            val used = frames * FRAME_BYTES
+            tail = if (used == bytes.size) null else {
+                val tailAt = if (used == 0) prefix?.queuedAt ?: receivedAt else receivedAt
+                QueuedPcm(bytes.copyOfRange(used, bytes.size), tailAt)
+            }
+            if (bytes.size == FRAME_BYTES) return listOf(bytes)
+            return List(frames) { index ->
+                val start = index * FRAME_BYTES
+                bytes.copyOfRange(start, start + FRAME_BYTES)
+            }
+        }
+
+        fun clear() {
+            tail = null
+        }
+    }
+
     fun uplinkQueueFrames(wifi: Boolean, extraBluetoothFrames: Int) =
         if (wifi) WIFI_UPLINK_QUEUE_FRAMES else LIVE_QUEUE_FRAMES + extraBluetoothFrames
 

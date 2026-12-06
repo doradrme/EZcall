@@ -369,6 +369,35 @@ class CallAudioTest {
         assertArrayEquals(byteArrayOf(4), uplink.poll(queue, now))
     }
 
+    @Test fun batchedDecoderOutputFillsTheUplinkReserveByAudioDuration() {
+        val decoderFrames = AudioBridge.UplinkFrames()
+        val uplink = AudioBridge.UplinkPcm()
+        val first = ByteArray(AudioBridge.FRAME_BYTES) { 1 }
+        val second = ByteArray(AudioBridge.FRAME_BYTES) { 2 }
+        val third = ByteArray(AudioBridge.FRAME_BYTES) { 3 }
+        val half = AudioBridge.FRAME_BYTES / 2
+        assertTrue(decoderFrames.append(first.copyOf(half), 980L, 980L).isEmpty())
+
+        val batch = decoderFrames.append(first.copyOfRange(half, first.size) + second + third, 1_000L, 1_000L)
+        val queue = ArrayDeque(batch.map { AudioBridge.QueuedPcm(it, 1_000L) })
+        assertArrayEquals(first, uplink.poll(queue, 1_000L))
+        assertArrayEquals(second, uplink.poll(queue, 1_020L))
+        assertArrayEquals(third, uplink.poll(queue, 1_040L))
+        assertTrue(queue.isEmpty())
+    }
+
+    @Test fun uplinkDoesNotMixAnExpiredOrClearedDecoderTailIntoNewAudio() {
+        val decoderFrames = AudioBridge.UplinkFrames()
+        val frame = ByteArray(AudioBridge.FRAME_BYTES) { 2 }
+        val tail = ByteArray(AudioBridge.FRAME_BYTES / 2) { 1 }
+
+        assertTrue(decoderFrames.append(tail, 1_000L, 1_000L).isEmpty())
+        assertArrayEquals(frame, decoderFrames.append(frame, 1_100L, 1_100L).single())
+        assertTrue(decoderFrames.append(tail, 1_120L, 1_120L).isEmpty())
+        decoderFrames.clear()
+        assertArrayEquals(frame, decoderFrames.append(frame, 1_140L, 1_140L).single())
+    }
+
     @Test fun wifiUplinkPlaysBatchedFramesInOrderWithABoundedQueue() {
         val uplink = AudioBridge.UplinkPcm()
         val queue = java.util.concurrent.ArrayBlockingQueue<AudioBridge.QueuedPcm>(

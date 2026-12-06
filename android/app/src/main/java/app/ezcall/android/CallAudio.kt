@@ -75,6 +75,7 @@ internal class CallAudio(private val context: Context, private val events: Event
         val uplink = BleAudioReception()
         val capturedHalves = LanPcm.Pair()
         val receivedHalves = LanPcm.Pair()
+        val decodedUplink = AudioBridge.UplinkFrames()
         val expiredUplink = AtomicInteger()
         var encoder: Opus.Encoder? = null
         var decoder: Opus.Decoder? = null
@@ -122,6 +123,7 @@ internal class CallAudio(private val context: Context, private val events: Event
             audio.downlink.reset()
             audio.capturedHalves.clear()
             audio.receivedHalves.clear()
+            audio.decodedUplink.clear()
         }
         try {
             AudioBridge.write(current.output, AudioBridge.RECEIVER_READY, AudioBridge.tagged(readiness))
@@ -254,19 +256,26 @@ internal class CallAudio(private val context: Context, private val events: Event
 
     private fun decode(current: Stream, readiness: Int, payload: ByteArray, receivedAt: Long, number: Long, raw: Boolean) {
         if (current.activeReadiness != readiness) return
-        val pcm = synchronized(current) {
-            if (!current.open || current.uplinkExpired(receivedAt)) return
-            if (raw) current.receivedHalves.collect(payload, number)
-            else {
+        val frames = synchronized(current) {
+            if (!current.open || current.activeReadiness != readiness || current.uplinkExpired(receivedAt)) return
+            if (raw) {
+                current.decodedUplink.clear()
+                listOfNotNull(current.receivedHalves.collect(payload, number))
+            } else {
                 current.receivedHalves.clear()
-                runCatching { current.decoder?.decode(payload) }.getOrNull()
+                val pcm = runCatching { current.decoder?.decode(payload) }.getOrNull() ?: return
+                // MediaCodec can drain several buffers at once, but the helper queues 20 ms frames.
+                current.decodedUplink.append(pcm, receivedAt, SystemClock.elapsedRealtime())
             }
-        } ?: return
+        }
+        if (frames.isEmpty()) return
         val output = link?.output ?: return
         synchronized(output) {
             if (stream === current && current.activeReadiness == readiness && !current.uplinkExpired(receivedAt)) {
                 val type = if (raw) AudioBridge.WIFI_UPLINK_PCM else AudioBridge.PCM
-                runCatching { AudioBridge.write(output, type, AudioBridge.tagged(readiness, pcm)) }
+                runCatching {
+                    for (pcm in frames) AudioBridge.write(output, type, AudioBridge.tagged(readiness, pcm))
+                }
             }
         }
     }
