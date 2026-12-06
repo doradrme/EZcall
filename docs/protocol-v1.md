@@ -30,6 +30,8 @@ Messages are UTF-8 JSON objects. Times use Unix epoch milliseconds. Request IDs 
 | --- | --- | --- |
 | Receiver | `ping` | `id` |
 | Android | `pong` | `id` |
+| Android | `ping` | `id`. Sent only to a Receiver that advertised `ping_reply: "1"` in its authenticated `ready`. |
+| Receiver | `pong` | Matching `id` |
 | Receiver | `sync` | `id`, optional boolean `watch` to request change notifications for shared data on this link |
 | Android | `sync_changed` | Shared contacts or SMS changed. A subscribed receiver can request an update. |
 | Android | `sync_begin` | `id`, optional two-letter SIM `country` for matching national and international phone numbers |
@@ -45,7 +47,7 @@ Messages are UTF-8 JSON objects. Times use Unix epoch milliseconds. Request IDs 
 | Android | `sms` | SMS fields |
 | Android | `call` | `id`, `address`, `date`, `state`, optional boolean `call_control` for this receiver |
 
-| Android | `capabilities` | `control`, `dial` (booleans), `audio` (`none`, `listen` or `two_way`). Optional booleans `texts`, `contacts`, and `send_sms` report Android grants. Optional `incremental_sync` advertises cursor-based sync. Optional `active_call_id` is the current relayed call ID, or an empty string when there is none. |
+| Android | `capabilities` | `control`, `dial` (booleans), `audio` (`none`, `listen` or `two_way`). Optional booleans `texts`, `contacts`, and `send_sms` report Android grants. Optional `end_call: false` means real calls must be ended on the Sender. An absent field preserves legacy behavior. Optional `incremental_sync` advertises cursor-based sync. Optional `active_call_id` is the current relayed call ID, or an empty string when there is none. |
 | Receiver | `call_answer` | `id` of a ringing call |
 | Receiver | `call_end` | `id` of a ringing, active or requested call |
 | Receiver | `call_dial` | `id` (new UUID), `address`, optional `sim` (a callable subscription ID in `sim_routes`) |
@@ -101,7 +103,9 @@ A Receiver that supports direct Wi-Fi adds `lan_audio: "1"` to authenticated `re
 
 A probe is byte `06` followed by an audio-shaped AES-GCM packet using the call key, independent sequence counters and nonce directions 3 (Sender) and 4 (Receiver). Its plaintext is two unsigned, big-endian 64-bit values. The first is a positive local monotonic timestamp in milliseconds. The second echoes the peer's timestamp, or is zero before a response. The Receiver probes about every 150 ms. The Sender echoes the Receiver's timestamp and accepts the return echo for a challenge sent to the same endpoint. An echo confirms a path for at most 650 ms measured from the original local probe. Audio can fall back to BLE before that when a local send fails. Neither side compares its clock to the peer's clock.
 
-UDP carries the same sealed 20 ms media packets as BLE, with one sequence space per audio direction across both paths. Both paths can receive during a transition. A packet with a sequence already passed is discarded. The sender and receiver retain the negotiated BLE payload ceiling so that falling back does not require restarting Opus or changing the audio route. The feature uses the existing local Wi-Fi or joined hotspot. A missing offer, unsupported network or denied local-network permission leaves media on BLE. Simulated Bluetooth comparison calls use BLE.
+Without a PCM offer, UDP carries the same sealed Opus media packets as BLE. A Receiver that advertises `lan_pcm_10: "1"` can receive an `audio_start` offer with `lan_pcm_10: true`. That profile uses one 10 ms block of 48 kHz mono PCM16 per authenticated UDP packet. Android Receiver can use PCM in both directions. iOS uses PCM for playback and keeps its microphone on BLE Opus. Incoming PCM from Android Receiver is combined into consecutive 20 ms frames for Sender injection. A gap between 10 ms packets prevents combining nonconsecutive blocks.
+
+Each direction uses one sequence space across UDP and BLE, and a packet with a sequence already passed is discarded. The peers keep BLE Opus available when Wi-Fi cannot carry the audio. The feature uses the existing local Wi-Fi or joined hotspot. A missing offer, unsupported network or denied local-network permission leaves media on BLE. Simulated Bluetooth comparison calls use BLE.
 
 The relay returns audio to the Sender on audio pause, Bluetooth loss, route failure, or the end of the call. Automatic can try the alternate route once using a new offer. If the sender owner chooses to continue locally, Android stops relaying audio for that call. The cellular call itself can continue.
 
@@ -111,7 +115,7 @@ With `dtmf: true`, the Sender synthesizes a tone locally on the active SIM call�
 
 With `test_echo_sequence`, simulated downlink sequences below that value are tones. The Sender skips to the specified sequence for the first returned microphone packet. Older receivers already accept the gap and can still decode the Opus stream. Android Receiver verifies that non-silent PCM from each phase advances through its playback track.
 
-Live calls and all uplink streams carry one 20 ms Opus packet per payload, mono at 48 kHz. The 40 ms simulated comparison and older Senders can send two downlink Opus packets in one notification when the Receiver sends `audio_pairs: "1"` in authenticated `ready`. The Sender sets `audio_pairs: true` in that stream's `audio_start`. Its downlink payload is a two-byte big-endian length for the first packet, followed by both Opus packets. The plaintext payload is limited to 1,024 bytes and the sealed packet must fit in one ATT payload. Without `uplink`, the receiver only plays audio. Android pauses bulk sync on the audio owner’s link while audio streams. Other receivers can continue syncing through the shared GATT send queue.
+An individual Opus frame carries 20 ms of mono audio at 48 kHz. When the Receiver advertises `audio_pairs: "1"` in authenticated `ready` and the payload limit allows it, the Sender can package two downlink frames in one 40 ms notification. It sets `audio_pairs: true` in that stream's `audio_start`. Each paired payload begins with a two-byte big-endian length for the first packet, followed by both Opus packets. The Opus plaintext payload is limited to 1,024 bytes and the BLE packet must fit in one ATT payload. Without `uplink`, the Receiver only plays audio. Android pauses bulk sync on the audio owner’s link while audio streams. Other receivers can continue syncing through the shared GATT send queue.
 
 Without a cursor, snapshots contain up to 100 recent SMS and 5,000 contacts for compatibility with older receivers.
 
@@ -121,7 +125,7 @@ The receiver may also send its last `contactsVersion`. Android returns a contact
 
 For an interrupted SMS send, query the original UUID after reconnecting. The sender keeps recent outcomes for the life of its relay service and can still return the final result of a pending send. A status request never submits an SMS. If the sender returns `unknown`, show that confirmation is unavailable and have the user check the sender before manually retrying.
 
-An optional `sim_routes` object in `sender_status` reports `lines` with `id`, `label`, and `calls`, optional system defaults `call_default` and `sms_default`, and optional `configured` for the owner's EasyCall default. Receivers can display the applicable default and select an active line for an individual action. Omit `sim` to use the sender's configured line or Android default. A requested SIM that is inactive or cannot perform the action is rejected so the operation cannot switch to another line.
+An optional `sim_routes` object in `sender_status` reports `lines` with `id`, `label`, and `calls`, optional system defaults `call_default` and `sms_default`, and optional `configured` for the owner's EasyCall default. `call_selection_required: true` means the Receiver must send an explicit callable line because the Sender has multiple selectable lines and no default. An absent field leaves older Sender selection behavior in place. Omit `sim` to use the Sender's configured line or Android default. The Receiver can also offer a local preference to choose a line before each call. A requested SIM that is inactive or cannot perform the action is rejected so the operation cannot switch to another line.
 
 Fixed values for interoperability tests are in [protocol-v1.json](../tests/protocol-v1.json), including audio packets in both directions. Its predictable QR secret and audio key are for tests only.
 
@@ -129,4 +133,10 @@ Fixed values for interoperability tests are in [protocol-v1.json](../tests/proto
 
 A sender advertises `sms_delete: true` only when the owner has enabled deletion and Android grants SMS provider write access. A receiver sends `sms_delete` with a request ID and up to 50 `items` of `{id, row?}`. The sender verifies each SMS ID against the inbox or sent row before deleting it. If the receiver does not know the provider row yet, the sender accepts only a unique matching ID in the synced SMS history. An `sms_delete_result` with the same request ID lists confirmed IDs in `applied`. Unconfirmed items remain visible on the receiver.
 
+A Receiver advertises `sms_tombstones: "1"` in authenticated `ready` to receive confirmed deletions during sync. With SMS sharing enabled, the Sender can send `sms_deleted_batch` for the same snapshot `id` before `sync_end`. Each `ids` array has up to 100 lowercase hexadecimal SMS IDs, with a total of up to 5,000 IDs in the snapshot. Apply the deletions when committing that snapshot. Older Receivers receive no deletion batches.
+
 A sender advertising `call_decline_sms: true` accepts `call_decline_sms` with the ordinary SMS request ID, a ringing call ID in `call`, and the reply in `body`. The sender derives the recipient and SIM from the actual call. After the call is declined, the ordinary `sms_result` and `sms_status` messages report the reply's outcome. Reactions are ordinary SMS, using the same English action phrase and curly-quoted original message on both receivers.
+
+### Scheduled SMS
+
+When `sms_workflow` is `1` and `sms_schedule` is true in `capabilities`, a Receiver can send `sms_schedule` with `id`, `address`, `body`, `at` as Unix epoch milliseconds, and optional `sim`. `sms_schedule_list` takes a request `id`. `sms_cancel` takes a request `id` and `schedule`, the ID of an existing scheduled message. The Sender returns `sms_schedule_result` with the matching request `id`, an `ok` boolean, and the current `items` when available. The list includes only schedules belonging to the authenticated Receiver. Receivers can refresh it on `sms_schedule_changed`.

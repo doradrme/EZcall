@@ -10,7 +10,7 @@
 
 With ezcall you can **make outgoing calls**, **answer incoming calls**, **send SMS** and **receive SMS** on the same iPhone or second Android phone, all using the Android Sender’s SIM. ezcall also syncs a copy of your Android contacts. Pairing and local relay work over Bluetooth Low Energy without an account or internet access. Android runs a visible background relay that reconnects automatically after pairing. Support is optional and every relay feature is free.
 
-The EZcall server is used only to wake a paired iPhone for an incoming call via Apple PushKit and to receive technical connection reports you choose to send from Android Sender. Call audio, texts and contacts travel directly between your devices.
+The EZcall server wakes a paired iPhone for incoming calls via Apple PushKit and receives technical connection reports you choose to send. All three apps can send a connection test report, and Android Sender can send a separate device report. Call audio, texts and contacts travel directly between your devices.
 
 [download-sender]: https://github.com/ehsatn/EZcall/releases/download/android-0.1.64-0.1.43/ezcall-sender-0.1.64-release.apk
 [download-receiver]: https://github.com/ehsatn/EZcall/releases/download/android-0.1.64-0.1.43/ezcall-receiver-0.1.43-release.apk
@@ -36,7 +36,7 @@ Open the APK on the phone that will perform that role and follow Android’s ins
 
 With **Call control** enabled on Android, the receiving app can answer, decline and place calls on Android's SIM. On iPhone this uses the iOS call screen. After setting up call audio on Android over Wireless debugging, those calls play through the receiving phone. Phones that allow call audio injection also carry the receiving phone’s microphone to the caller. [Android setup](android/README.md#call-audio)
 
-The app uses its own calls, SMS and contacts views. Without call control, an incoming-call alert displays the Android call. With Call control enabled, calls handled by ezcall also appear in the iPhone’s Phone Recents and can be redialed through the paired Android. Android SMS appears in ezcall. Android may offer only a call-state alert if the caller number is unavailable. SMS history is limited to the latest 100 records. Contact sync is limited to 5,000 records. [Apple default calling apps](https://developer.apple.com/documentation/CallKit/Preparing-your-app-to-be-the-default-calling-app) · [Apple carrier messaging](https://developer.apple.com/documentation/telephonymessagingkit)
+The app uses its own calls, SMS and contacts views. Without call control, an incoming-call alert displays the Android call. With Call control enabled, calls handled by ezcall also appear in the iPhone’s Phone Recents and can be redialed through the paired Android. Android SMS appears in ezcall. Android may offer only a call-state alert if the caller number is unavailable. Current versions sync up to 5,000 SMS in pages of 100. Older versions without paged sync receive up to 100 recent messages. Contact sync is limited to 5,000 records. [Apple default calling apps](https://developer.apple.com/documentation/CallKit/Preparing-your-app-to-be-the-default-calling-app) · [Apple carrier messaging](https://developer.apple.com/documentation/telephonymessagingkit)
 
 ## Development
 
