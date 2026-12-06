@@ -36,17 +36,9 @@ internal data class RelayOtp(val code: String, val domain: String?)
 
 internal fun relayOtp(message: ReceivedSms, now: Long): RelayOtp? {
     if (message.direction != "in" || message.date !in (now - 179_999)..(now + 30_000)) return null
-    val last = message.body.lineSequence().filter(String::isNotBlank).lastOrNull()?.trim() ?: return null
-    if (!last.startsWith("@")) return smsCode(message.body)?.let { RelayOtp(it, null) }
-    val parts = last.split(Regex("""\s+"""))
+    val origin = message.body.smsCodeOriginLine() ?: return smsCode(message.body)?.let { RelayOtp(it, null) }
     // A code for an embedded sign-in has two origins and requires Copy Code.
-    if (parts.size != 2 || !parts[1].startsWith("#")) return null
-    val host = parts[0].drop(1)
-    val code = parts[1].drop(1)
-    val dnsName = Regex("""(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?""")
-    if (host.length > 253 || !host.matches(dnsName) || !code.matches(Regex("[A-Za-z0-9]{4,10}")) ||
-        code.none(Char::isDigit)) return null
-    return RelayOtp(code, host.lowercase())
+    return parseDomainSmsCode(origin)?.takeUnless { it.embedded }?.let { RelayOtp(it.code, it.domain) }
 }
 
 private data class OtpField(val id: AutofillId, val position: Int, val focused: Boolean, val webHost: String?)

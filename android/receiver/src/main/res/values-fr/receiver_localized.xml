@@ -154,4 +154,11 @@
     <string name="r_handset_audio_warning">L’audio d’appel n’est pas prêt. Vous risquez de ne pas entendre l’appel sur ce téléphone. Utilisez le téléphone Android émetteur pour l’audio.</string>
     <string name="r_default_call_sim_hint">Définissez la SIM d’appel par défaut dans les paramètres du téléphone Android émetteur.</string>
     <string name="r_receiver">Récepteur</string>
+    <string name="r_call_sim">SIM pour les appels</string>
+    <string name="r_sim_always_ask">Toujours demander</string>
+    <string name="r_select_all_contacts">Tout sélectionner</string>
+    <string name="r_deselect_all_contacts">Tout désélectionner</string>
+    <string name="r_end_on_sender">Refusez ou terminez cet appel sur le téléphone émetteur.</string>
+    <string name="r_sms_read_partial">Le téléphone émetteur n’a pas pu mettre à jour le statut de lecture de tous les messages.</string>
+    <string name="r_sms_read_unconfirmed">Le téléphone émetteur n’a pas confirmé le changement du statut de lecture.</string>
 </resources>

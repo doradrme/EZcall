@@ -57,6 +57,41 @@ class SmsWorkflowTest {
         assertNull(relayOtp(sms.copy(body = sms.body + " %other.example"), now))
     }
 
+    @Test fun copySupportsDomainAndAlphanumericCodesWithoutBroadeningAutofill() {
+        val now = 1_000_000L
+        val body = "@Example.com #AB12C"
+        val sms = ReceivedSms("otp", "1313", body, now, "in")
+        assertEquals("AB12C", smsCopyCode(body))
+        assertEquals(RelayOtp("AB12C", "example.com"), relayOtp(sms, now))
+        assertEquals("AB12C", smsCopyCode("$body %other.example"))
+        assertNull(relayOtp(sms.copy(body = "$body %other.example"), now))
+        assertEquals("AB12C", smsCopyCode("Your verification code is AB12C"))
+        assertNull(relayOtp(sms.copy(body = "Your verification code is AB12C"), now))
+        assertEquals("482013", smsCopyCode("کد ورود: ۴۸۲۰۱۳"))
+        assertNull(smsCopyCode("OTP: ABC123 or 482013"))
+        assertNull(smsCopyCode("@!invalid #AB12C"))
+        assertNull(smsCopyCode("Loved “OTP: ABC123”"))
+    }
+
+    @Test fun syncTombstonesValidateAndRemoveLocalMessageStateBeforeMerging() {
+        val id = "a".repeat(64)
+        val valid = org.json.JSONArray(listOf(id))
+        val packet = org.json.JSONObject().put("ids", valid)
+        assertEquals(setOf(id), packet.smsDeletionIDs())
+        assertNull(org.json.JSONObject().smsDeletionIDs())
+        assertNull(packet.put("ids", org.json.JSONArray(listOf(id.uppercase()))).smsDeletionIDs())
+        assertNull(packet.put("ids", org.json.JSONArray(List(101) { id })).smsDeletionIDs())
+        val now = 1_000_000L
+        val sms = ReceivedSms(id, "1313", "Code 482013", now, "in", row = 10)
+        val kept = sms.copy(id = "kept", body = "Fixture")
+        val local = SmsLocal(read = mapOf(id to false), pending = setOf(id), starred = setOf(id))
+        val after = ReceiverData(messages = listOf(sms, kept), smsLocal = local).deletingSms(setOf(id))
+            .mergeSmsPage(listOf(sms), app.ezcall.android.SmsCursor(5, 5))
+        assertEquals(listOf(kept), after.messages)
+        assertEquals(SmsLocal(deleted = setOf(id)), after.smsLocal)
+        assertTrue(after.recentOtpSuggestions(now).none())
+    }
+
     @Test fun autofillSelectionUsesTheLatestCodeFromTheChosenSource() {
         val now = 1_000_000L
         val old = ReceivedSms("old", "1313", "Code 482013", now - 1_000, "in", row = 10)
@@ -109,6 +144,21 @@ class SmsWorkflowTest {
         assertTrue(SmsLocal().unread(sms))
         assertFalse(SmsLocal(read = mapOf(sms.id to true)).unread(sms))
         assertFalse(SmsLocal().unread(sms.copy(read = null)))
+    }
+
+    @Test fun partialReadAcknowledgementKeepsLocalChangesAndLaterToggles() {
+        val original = ReceivedSms("accepted", "1234567", "text", 1, "in", row = 10, read = false)
+        val rejected = original.copy(id = "rejected", row = 11)
+        val toggled = original.copy(id = "toggled", row = 12)
+        val ids = setOf(original.id, rejected.id, toggled.id)
+        val local = SmsLocal(read = mapOf(original.id to true, rejected.id to true, toggled.id to false), pending = ids)
+        val request = SmsReadRequest("request", read = true, ids)
+        val (after, partial) = request.applyTo(ReceiverData(messages = listOf(original, rejected, toggled), smsLocal = local),
+            setOf(original.id, toggled.id, "unrelated"))
+        assertTrue(partial)
+        assertEquals(listOf(original.copy(read = true), rejected, toggled), after.messages)
+        assertEquals(mapOf(rejected.id to true, toggled.id to false), after.smsLocal.read)
+        assertEquals(setOf(toggled.id), after.smsLocal.pending)
     }
 
     @Test fun syncAlertsOnlyForFreshUnreadMessagesMissedByLiveDelivery() {

@@ -74,6 +74,8 @@ internal object ReceiverState {
     var detail = ""
     var canControl = false
     var canDial = false
+    var canEndRealCalls = true
+    var callError: Pair<String, String>? = null
     var canSendSms = false
     var canDeleteSms = false
     var deletingSms = false
@@ -117,6 +119,7 @@ internal object ReceiverState {
     fun visibleMessages() = if (attempts.isEmpty()) data.messages else
         (data.messages + attempts.filter { it.syncedID == null }.map { it.sms }).sortedByDescending { it.date }
     var syncing = false
+    var smsReadIssue = 0
     var microphoneOffered = false
     var microphoneAvailable = false
     var microphoneLive = false
@@ -224,7 +227,8 @@ internal class ReceiverService : Service() {
     private var snapshot: Snapshot? = null
     private var syncAgain = false
     private var smsWorkflow = false
-    private var smsReadRequest: Triple<String, Boolean, Set<String>>? = null
+    private var smsReadRequest: SmsReadRequest? = null
+    private var smsReadPaused = false
     private var smsScheduleRequest: Pair<String, String>? = null
     private var watchSmsSchedules = false
     private var refreshSmsSchedules = false
@@ -239,6 +243,7 @@ internal class ReceiverService : Service() {
     private var resumeSupported = false
     private var supportsAudioRoute = false
     private var supportsAudioRouteV2 = false
+    private var dtmfOffered = false
     private var closing = false
     private val state get() = ReceiverState
     private val alerts get() = getSystemService(NotificationManager::class.java)
@@ -249,6 +254,8 @@ internal class ReceiverService : Service() {
         var prepared: ReceiverVault.PreparedSync? = null
         var country = ""
         val unreadRows = mutableSetOf<Long>()
+        val deletedSms = mutableSetOf<String>()
+        var deletedSmsCount = 0
         var smsRevoked = false
         var contactsRevoked = false
         var callsRevoked = false
@@ -482,6 +489,7 @@ internal class ReceiverService : Service() {
     fun answer(callID: String, allowMic: Boolean) {
         testLog(callID)?.add("Receiver action: answer, microphoneRequested=$allowMic")
         if (!state.canControlCurrentCall || state.call(callID)?.state != "ringing" || state.pendingCall) return
+        state.callError = null
         val microphoneReady = prepareMicrophone(allowMic)
         if (send("call_answer", callID)) {
             if (audioID == null) audioIntentID = callID
@@ -498,22 +506,32 @@ internal class ReceiverService : Service() {
         }
     }
 
-    fun end(callID: String) {
+    fun canEnd(callID: String): Boolean {
+        val call = state.call(callID)
+        if (!state.connected || (!state.canEndRealCalls && call?.simulated != true)) return false
+        return isDialing(callID) || (call != null && call.controlOffered != false &&
+            (state.canControl || call.simulated) && (call.control?.owned != false || call.state == "ringing"))
+    }
+
+    fun end(callID: String): Boolean {
         testLog(callID)?.add("Receiver action: end, state=${state.inCall?.state ?: "none"}")
         val call = state.call(callID)
-        if ((!state.canControlCurrentCall || call == null ||
-            call.control?.let { !it.owned && call.state != "ringing" } == true) && !isDialing(callID)) return
+        if (!canEnd(callID)) return false
+        state.callError = null
         if (send("call_end", callID)) {
             val quickEnd = isDialing(callID) || call?.let { it.state == "dialing" && it.control?.incoming != true } == true
             testStep(ReceiverTestStep.END_QUEUED, callID)
-            if (audioID == callID || audioID == null && audioIntentID == callID) stopAudio()
             if (quickEnd) {
+                if (audioID == callID || audioID == null && audioIntentID == callID) stopAudio()
                 if (recovery?.id == callID) finishRecovery()
                 state.managedCalls = state.managedCalls - callID
                 if (state.inCall?.id == callID) state.inCall = state.managedCalls.values.foregroundCall()
             }
             waitForCall(callID, "call_end", "Ending the call…", quickEnd)
-        } else testStep(ReceiverTestStep.END_FAILED, callID)
+            return true
+        }
+        testStep(ReceiverTestStep.END_FAILED, callID)
+        return false
     }
 
     fun control(callID: String, action: String, allowMic: Boolean = false): Boolean {
@@ -542,10 +560,15 @@ internal class ReceiverService : Service() {
         return false
     }
 
+    fun canSendTone(callID: String): Boolean {
+        val legacyAudioReady = audioID == callID && dtmfOffered && playbackReady && state.microphoneAvailable &&
+            recovery == null && (if (audioSession != null) audioCommitted else !supportsAudioRoute || pendingReadyID > 0)
+        return state.connected && state.canControl && !state.pendingCall &&
+            state.call(callID)?.allowsTone(state.callControls, legacyAudioReady) == true
+    }
+
     fun tone(callID: String, digit: Char): Boolean {
-        val call = state.managedCalls[callID] ?: return false
-        if (!state.connected || !state.callControls || call.control?.owned != true || call.state != "active" ||
-            digit !in "0123456789*#") return false
+        if (digit !in "0123456789*#" || !canSendTone(callID)) return false
         return send("call_dtmf", callID, JSONObject().put("digit", digit.toString()))
     }
 
@@ -554,6 +577,11 @@ internal class ReceiverService : Service() {
 
     fun dial(number: String, allowMic: Boolean, sim: Int? = null): String? {
         if (!state.connected || !state.canDial || state.inCall != null || state.pendingCall) return null
+        if (sim != null && state.simRoutes?.available(calls = true)?.none { it.id == sim } != false ||
+            sim == null && state.simRoutes?.requiresCallSelection == true) {
+            show("Choose an available SIM, or set the default calling SIM in Android Settings.")
+            return null
+        }
         outgoingAudioIssue(allowMic)?.let { issue ->
             show(getString(issue))
             return null
@@ -625,44 +653,52 @@ internal class ReceiverService : Service() {
         if (messages.isEmpty()) return
         val changed = messages.associate { it.id to read }
         val pending = if (local.mirrorRead) local.pending + changed.keys else local.pending
+        if (manual) state.smsReadIssue = 0
+        smsReadPaused = false
         if (updateData(data.copy(smsLocal = local.copy(read = local.read + changed, pending = pending)))) {
             if (read) changed.keys.forEach(::clearSmsAlert)
             flushSmsRead()
         }
     }
 
-    private fun flushSmsRead() {
+    private fun flushSmsRead(retry: Boolean = false) {
         val local = state.data.smsLocal
-        if (!state.connected || !smsWorkflow || !local.mirrorRead || smsReadRequest != null || snapshot != null) return
+        if (!state.connected || !smsWorkflow || !local.mirrorRead || smsReadPaused || smsReadRequest != null || snapshot != null) return
         val eligible = state.data.messages.filter { it.row != null && it.id in local.pending && it.id in local.read }
         val read = local.read[eligible.firstOrNull()?.id] ?: return
         val batch = eligible.filter { local.read[it.id] == read }.take(50)
         val request = id()
         val items = JSONArray(batch.map { JSONObject().put("id", it.id).put("row", it.row) })
         if (!send("sms_read", request, JSONObject().put("read", read).put("items", items))) return
-        smsReadRequest = Triple(request, read, batch.mapTo(mutableSetOf()) { it.id })
+        smsReadRequest = SmsReadRequest(request, read, batch.mapTo(mutableSetOf()) { it.id })
         handler.postDelayed({
-            if (smsReadRequest?.first == request) {
+            if (smsReadRequest?.id == request) {
                 smsReadRequest = null
-                if (syncAgain) { syncAgain = false; sync() }
+                if (!retry) flushSmsRead(retry = true)
+                if (smsReadRequest == null) {
+                    smsReadPaused = true
+                    showSmsReadIssue(R.string.r_sms_read_unconfirmed)
+                    if (syncAgain) { syncAgain = false; sync() }
+                }
             }
         }, 15_000)
     }
 
     private fun finishSmsRead(id: String, result: JSONObject) {
-        val (_, read, batch) = smsReadRequest?.takeIf { it.first == id } ?: return
+        val request = smsReadRequest?.takeIf { it.id == id } ?: return
+        val applied = result.optJSONArray("applied") ?: return
+        if (applied.length() > 50) return
         smsReadRequest = null
-        val local = state.data.smsLocal
-        val acknowledged = batch.filter { local.read[it] == read }.toSet()
-        val applied = result.optJSONArray("applied")
-        if (applied != null) {
-            val accepted = (0 until minOf(applied.length(), 50)).mapNotNull { applied.opt(it) as? String }
-                .filter { it in acknowledged }.toSet()
-            val messages = state.data.messages.map { if (it.id in accepted) it.copy(read = read) else it }
-            if (updateData(state.data.copy(messages = messages, smsLocal = local.copy(
-                    read = local.read - accepted, pending = local.pending - acknowledged)))) flushSmsRead()
-        }
+        val accepted = (0 until applied.length()).mapNotNull { applied.opt(it) as? String }.toSet()
+        val (updated, partial) = request.applyTo(state.data, accepted)
+        if (updateData(updated)) flushSmsRead()
+        if (partial) showSmsReadIssue(R.string.r_sms_read_partial)
         if (syncAgain && smsReadRequest == null) { syncAgain = false; sync() }
+    }
+
+    private fun showSmsReadIssue(message: Int) {
+        state.smsReadIssue = message
+        show(ezcallContext().getString(message))
     }
 
     fun deleteSms(ids: Set<String>, done: (Boolean) -> Unit): Boolean {
@@ -723,11 +759,6 @@ internal class ReceiverService : Service() {
         if (!updateData(data.copy(smsLocal = updated, messages = data.messages.filterNot { it.id in deleted }))) return false
         val suppressed = (updated.muted - data.smsLocal.muted) + (updated.blocked - data.smsLocal.blocked)
         data.messages.filter { conversationKey(it.address, data.country) in suppressed }.forEach { clearSmsAlert(it.id) }
-        if (deleted.isNotEmpty()) {
-            state.attempts = state.attempts.filterNot { it.sms.id in deleted || it.syncedID in deleted }
-            deleted.forEach(::clearSmsAlert)
-            state.changed()
-        }
         return true
     }
 
@@ -912,7 +943,16 @@ internal class ReceiverService : Service() {
                 val firstCapabilities = sharing == null
                 state.canControl = message.optBoolean("control")
                 state.canDial = message.optBoolean("dial")
+                state.canEndRealCalls = message.opt("end_call") != false
                 state.callControls = message.optBoolean("call_controls")
+                if (!state.callControls && state.managedCalls.isEmpty()) {
+                    (message.opt("active_call_id") as? String)?.let { active ->
+                        if (active.isEmpty() || runCatching { UUID.fromString(active).toString() == active }.getOrDefault(false)) {
+                            if (recovery?.id?.let { it != active } == true) finishRecovery()
+                            saveLiveCalls(state.data.closeCallHistory(active))
+                        }
+                    }
+                }
                 state.perSimAccounts = message.optBoolean("sim_phone_accounts")
                 state.canSendSms = message.optBoolean("send_sms")
                 state.audioMode = message.optString("audio", "none")
@@ -959,7 +999,11 @@ internal class ReceiverService : Service() {
                 state.canDeleteSms = grants.first == true && message.optBoolean("sms_delete")
                 state.canDeclineWithSms = message.optBoolean("call_decline_sms")
                 val mirror = workflow && grants.first == true && message.optBoolean("sms_read_write")
-                if (!mirror) smsReadRequest = null
+                if (!mirror) {
+                    smsReadRequest = null
+                    smsReadPaused = false
+                    state.smsReadIssue = 0
+                }
                 if (state.data.smsLocal.mirrorRead != mirror) {
                     updateData(state.data.copy(smsLocal = state.data.smsLocal.copy(mirrorRead = mirror,
                         pending = if (mirror) state.data.smsLocal.pending else emptySet())))
@@ -1029,7 +1073,9 @@ internal class ReceiverService : Service() {
                     (state.call(id)?.acceptsAudio() != true)) stopAudio()
                 if (recovery?.id == id) finishRecovery()
                 updateCallPriority()
-                show(message.optString("message", "The sending phone could not complete the call action.").take(250))
+                val detail = message.optString("message", "The sending phone could not complete the call action.").take(250)
+                state.callError = id to detail
+                show(detail)
             }
             "call_resumed" -> if (recovery?.id == id) {
                 recovery = null
@@ -1062,12 +1108,15 @@ internal class ReceiverService : Service() {
                         if (attempt != null) {
                             val messageID = (message.opt("message_id") as? String)
                                 ?.takeIf { it.matches(Regex("[a-f0-9]{64}")) } ?: "sent:$id"
-                            val copy = attempt.sms.copy(id = messageID)
+                            val copy = attempt.sms.copy(id = messageID, confirmedRequest = id)
                             val data = state.data
-                            if (data.messages.any { it.id == messageID } ||
-                                updateData(data.mergeSmsPage(listOf(copy), data.smsCursor))) {
-                                state.attempts = state.attempts.map { if (it.sms.id == id) it.copy(syncedID = messageID) else it }
+                            if (messageID in data.smsLocal.deleted) {
+                                state.attempts = state.attempts.filterNot { it.sms.id == id }
                                 state.changed()
+                            } else {
+                                val confirmed = data.messages.firstOrNull { it.id == messageID }
+                                    ?.copy(confirmedRequest = id) ?: copy
+                                updateData(data.mergeSmsPage(listOf(confirmed), data.smsCursor))
                             }
                         }
                     }
@@ -1098,7 +1147,8 @@ internal class ReceiverService : Service() {
                     show(messageText.ifEmpty { "Call audio is on the sending phone." }.take(250))
                 }
             }
-            "sync_begin", "sms_batch", "sms_unread_batch", "contacts_batch", "calls_batch", "sync_end", "error" -> receiveSnapshot(type, id, message)
+            "sync_begin", "sms_batch", "sms_deleted_batch", "sms_unread_batch", "contacts_batch", "calls_batch", "sync_end", "error" ->
+                receiveSnapshot(type, id, message)
             "unpair" -> if (runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false)) {
                 vault.clear()
                 key.forget()
@@ -1125,15 +1175,9 @@ internal class ReceiverService : Service() {
         if (call.control != null && priorManaged == null && call.state != "ended" && state.managedCalls.size >= 8) return
         val existing = state.data.calls.find { it.id == call.id }
         val action = pendingCall?.takeIf { it.id == call.id }?.command
-        val kind = when {
-            call.state == "ringing" -> CallKind.INCOMING
-            call.state == "dialing" || action == "call_dial" -> CallKind.OUTGOING
-            call.state == "ended" && (priorManaged ?: previous?.takeIf { it.id == call.id })?.state == "ringing" &&
-                action != "call_end" -> CallKind.MISSED
-            call.kind != null -> call.kind
-            call.control != null -> if (call.control.incoming) CallKind.INCOMING else CallKind.OUTGOING
-            else -> existing?.kind
-        }
+        val prior = priorManaged ?: previous?.takeIf { it.id == call.id } ?: existing
+        val kind = call.historyKind(prior, action)
+        if (state.callError?.first == call.id && call.state != prior?.state) state.callError = null
         if (call.simulated && call.state != "ended" && state.audioTest?.id != call.id) {
             state.audioTest = ReceiverAudioTest(call.id, this)
             testLog(call.id)?.let { link?.describeTestLink(it) }
@@ -1207,10 +1251,7 @@ internal class ReceiverService : Service() {
             state.changed()
             val next = state.data.copy(calls = (listOf(call.copy(kind = kind)) + state.data.calls.filterNot { it.id == call.id })
                 .sortedByDescending { it.date }.take(100))
-            if (runCatching { vault.saveLiveCalls(next) }.isSuccess) {
-                state.data = next
-                state.changed()
-            } else show("Could not save relayed data on this phone.")
+            saveLiveCalls(next)
         }
         if (completedAction != null && call.state != "dialing") {
             show(if (call.state == "ended") "Call ended." else "Call connected.")
@@ -1222,10 +1263,12 @@ internal class ReceiverService : Service() {
             Log.d("EzcallSms", "receiver live_skipped sharing=${sharing?.first != false}")
             return
         }
-        val known = state.data.messages.any { it.id == sms.id }
-        snapshot?.let { it.live = mergeSms(listOf(sms), it.live, keepHistory = true) }
-        var data = state.data.mergeSmsPage(listOf(sms), state.data.smsCursor)
-        if (!known && sms.direction == "in" && sms.id !in data.smsLocal.read) {
+        val stored = state.data.messages.firstOrNull { it.id == sms.id }
+        val known = stored != null
+        val live = if (stored != null && sms.row == null) stored.copy(read = stored.read ?: sms.read) else sms
+        snapshot?.let { it.live = mergeSms(listOf(live), it.live, keepHistory = true) }
+        var data = state.data.mergeSmsPage(listOf(live), state.data.smsCursor)
+        if (!known && sms.direction == "in" && sms.read != true && sms.id !in data.smsLocal.read) {
             data = data.copy(smsLocal = data.smsLocal.copy(read = data.smsLocal.read + (sms.id to false)))
         }
         val saved = updateData(data)
@@ -1248,6 +1291,12 @@ internal class ReceiverService : Service() {
             }
             "sms_batch" -> if (stage.begun) packet.getJSONArray("items").read(100, JSONObject::sms).forEach {
                 if (stage.messages.size < 100) stage.messages[it.id] = it
+            }
+            "sms_deleted_batch" -> if (stage.begun && sharing?.first == true) {
+                val deleted = packet.smsDeletionIDs() ?: return finishSync("Sync failed. Try again.")
+                stage.deletedSmsCount += packet.getJSONArray("ids").length()
+                if (stage.deletedSmsCount > 5_000) return finishSync("Sync failed. Try again.")
+                stage.deletedSms.addAll(deleted)
             }
             "sms_unread_batch" -> if (stage.begun && smsWorkflow) {
                 val rows = packet.optJSONArray("rows") ?: return finishSync("Sync failed. Try again.")
@@ -1292,6 +1341,7 @@ internal class ReceiverService : Service() {
                 }
                 val updateContacts = sharing?.second != false && (stage.cursor == null || version != null)
                 val updateCalls = callVersion != null && sharesCallHistory && !stage.callsRevoked
+                val deleted = if (sharing?.first == true) stage.deletedSms.toSet() else emptySet()
                 val workflow = smsWorkflow
                 val page = stage.messages.values + stage.live
                 val before = state.data
@@ -1302,7 +1352,7 @@ internal class ReceiverService : Service() {
                 stage.prepared = prepared
                 syncWriter.execute {
                     val result = runCatching {
-                        var data = before.copy(country = stage.country.ifEmpty { before.country })
+                        var data = before.deletingSms(deleted).copy(country = stage.country.ifEmpty { before.country })
                         if (smsAllowed) {
                             if (cursor != null) {
                                 val previous = data
@@ -1380,7 +1430,20 @@ internal class ReceiverService : Service() {
         return saved
     }
 
+    private fun saveLiveCalls(next: ReceiverData) {
+        if (next === state.data) return
+        if (runCatching { vault.saveLiveCalls(next) }.isSuccess) {
+            state.data = next
+            state.changed()
+        } else show("Could not save relayed data on this phone.")
+    }
+
     private fun publishSavedData(data: ReceiverData) {
+        val deleted = data.smsLocal.deleted - state.data.smsLocal.deleted
+        if (deleted.isNotEmpty()) {
+            state.attempts = state.attempts.filterNot { it.sms.id in deleted || it.syncedID in deleted }
+            deleted.forEach(::clearSmsAlert)
+        }
         if (data.messages !== state.data.messages) {
             state.attempts = reconcileAttempts(state.attempts, state.data.messages, data.messages, data.country)
         }
@@ -1417,7 +1480,9 @@ internal class ReceiverService : Service() {
                 if (audio == null) releaseMicrophone()
                 testLog(id)?.add("Receiver $command timed out after ${SystemClock.elapsedRealtime() - action.startedAt}ms")
                 testStep(if (command == "call_end") ReceiverTestStep.END_TIMEOUT else ReceiverTestStep.ANSWER_TIMEOUT, id)
-                show("Call status was not confirmed. Check the sending phone.")
+                val detail = "Call status was not confirmed. Check the sending phone."
+                state.callError = id to detail
+                show(detail)
             }
         }, 16_000)
     }
@@ -1473,6 +1538,7 @@ internal class ReceiverService : Service() {
         audioID = id
         audioIntentID = id
         audioSession = session
+        dtmfOffered = message.optBoolean("dtmf")
         if (session != null) latestAudioSession = session
         val offeredLanPcm = message.optBoolean(LanPcm.CAPABILITY)
         if (audioSession != null) {
@@ -1770,6 +1836,7 @@ internal class ReceiverService : Service() {
         seal = null
         audioID = null
         audioSession = null
+        dtmfOffered = false
         lastReadyID = 0
         pairedAudio = false
         lanPcm = false
@@ -1829,6 +1896,8 @@ internal class ReceiverService : Service() {
             it.requested = false
         }
         state.connected = false
+        state.callError = null
+        state.smsReadIssue = 0
         state.managedCalls = recovery?.let { interrupted ->
             state.managedCalls.filterKeys { it == interrupted.id }
         }.orEmpty()
@@ -1881,6 +1950,7 @@ internal class ReceiverService : Service() {
         smsWorkflow = false
         sharesCallHistory = false
         smsReadRequest = null
+        smsReadPaused = false
         smsScheduleRequest = null
         refreshSmsSchedules = false
         state.canScheduleSms = false
@@ -2077,7 +2147,7 @@ internal class ReceiverService : Service() {
                             .setLabel(locale.getString(R.string.sms_reply)).build())
                         .setAuthenticationRequired(true).setShowsUserInterface(false).build())
                 }
-                if (smsCode(sms.body) != null) {
+                if (smsCopyCode(sms.body) != null) {
                     val copy = Intent(this@ReceiverService, ConversationActivity::class.java)
                         .setIdentifier("copy:${sms.id}").putExtra("address", sms.address)
                         .putExtra("messageID", sms.id).putExtra("copySmsCode", true)

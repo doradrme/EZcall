@@ -200,9 +200,15 @@ internal class RelayConnection(private val relay: ReceiverService, val id: Strin
 
     private fun end(cause: Int) {
         Log.i("EzcallReceiver", "Telecom requested call end, cause=$cause, state=$state")
-        localEnd = cause
-        relay.end(id)
-        if (!ReceiverState.connected || !ReceiverState.canControlCurrentCall && !relay.isDialing(id)) close(cause)
+        if (relay.end(id)) {
+            localEnd = cause
+        } else if (!ReceiverState.connected) {
+            close(cause)
+        } else if (!ReceiverState.canEndRealCalls && ReceiverState.call(id)?.simulated != true) {
+            android.widget.Toast.makeText(relay.ezcallContext(), R.string.r_end_on_sender, android.widget.Toast.LENGTH_LONG).show()
+        } else if (!ReceiverState.canControlCurrentCall && !relay.isDialing(id)) {
+            close(cause)
+        }
     }
 
     @Deprecated("Telecom audio callback for Android 12 and 13")

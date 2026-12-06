@@ -19,7 +19,7 @@ internal data class ReceivedCall(val id: String, val address: String, val date: 
                                  val controlOffered: Boolean? = null, val duration: Int? = null)
 internal enum class CallKind { INCOMING, OUTGOING, MISSED, REJECTED, BLOCKED }
 internal data class ReceivedSms(val id: String, val address: String, val body: String, val date: Long, val direction: String,
-                                val row: Long? = null, val read: Boolean? = null) {
+                                 val row: Long? = null, val read: Boolean? = null, val confirmedRequest: String? = null) {
     fun matchesSentCopy(copy: ReceivedSms, country: String): Boolean =
         direction == "out" && copy.direction == "out" && body == copy.body &&
             conversationKey(address, country) == conversationKey(copy.address, country) &&
@@ -71,11 +71,13 @@ internal fun reconcileAttempts(attempts: List<SmsAttempt>, before: List<Received
     if (attempts.isEmpty()) return attempts
     val known = before.mapTo(mutableSetOf()) { it.id }
     val added = after.filter { it.direction == "out" && it.id !in known }.sortedBy { it.date }.toMutableList()
+    val confirmed = after.mapNotNull { sms -> sms.confirmedRequest?.let { it to sms.id } }.toMap()
     return attempts.map { attempt ->
+        confirmed[attempt.sms.id]?.let { return@map attempt.copy(syncedID = it) }
         val awaitingCopy = attempt.detail == "Sending SMS…" || attempt.detail == "SMS sent." ||
             attempt.detail == SMS_CHECKING || attempt.detail == SMS_UNCONFIRMED
         val match = if (attempt.syncedID == null && awaitingCopy) added.firstOrNull {
-            !it.id.startsWith("sent:") && it.matchesSentCopy(attempt.sms, country)
+            it.confirmedRequest == null && !it.id.startsWith("sent:") && it.matchesSentCopy(attempt.sms, country)
         } else null
         if (match == null) attempt else {
             added.remove(match)
@@ -85,8 +87,32 @@ internal fun reconcileAttempts(attempts: List<SmsAttempt>, before: List<Received
 }
 
 internal fun mergeSms(latest: Collection<ReceivedSms>, earlier: Collection<ReceivedSms>, keepHistory: Boolean = false): List<ReceivedSms> {
-    val messages = (latest + earlier).distinctBy { it.id }.sortedByDescending { it.date }
+    val byID = linkedMapOf<String, ReceivedSms>()
+    for (sms in latest + earlier) {
+        val first = byID[sms.id]
+        if (first == null) {
+            byID[sms.id] = sms
+        } else {
+            val chosen = if (first.row == null && sms.row != null) sms else first
+            byID[sms.id] = chosen.copy(read = chosen.read ?: first.read ?: sms.read,
+                confirmedRequest = first.confirmedRequest ?: sms.confirmedRequest)
+        }
+    }
+    val messages = byID.values.sortedByDescending { it.date }
     return if (keepHistory) messages else messages.take(100)
+}
+
+private val smsDigest = Regex("[a-f0-9]{64}")
+
+internal fun JSONObject.smsDeletionIDs(): Set<String>? {
+    val rows = optJSONArray("ids") ?: return null
+    if (rows.length() !in 1..100) return null
+    return buildSet {
+        for (index in 0 until rows.length()) {
+            val id = (rows.opt(index) as? String)?.takeIf(smsDigest::matches) ?: return null
+            add(id)
+        }
+    }
 }
 
 internal data class ReceiverData(
@@ -142,10 +168,43 @@ internal data class ReceiverData(
         } else retained
     }
 
-    fun mergeSmsPage(messages: Collection<ReceivedSms>, cursor: SmsCursor?) = copy(
-        messages = mergeSms(messages.filterNot { it.id in smsLocal.deleted }, this.messages,
-            keepHistory = cursor != null || smsWorkflow), smsCursor = cursor
-    )
+    fun closeCallHistory(active: String): ReceiverData {
+        if (calls.none { it.id != active && it.state != "ended" }) return this
+        return copy(calls = calls.map { if (it.id == active || it.state == "ended") it else it.copy(state = "ended") })
+    }
+
+    fun deletingSms(ids: Set<String>): ReceiverData {
+        if (ids.isEmpty() || ids.all { it in smsLocal.deleted }) return this
+        return copy(messages = messages.filterNot { it.id in ids }, smsLocal = smsLocal.deleting(ids))
+    }
+
+    fun mergeSmsPage(messages: Collection<ReceivedSms>, cursor: SmsCursor?): ReceiverData {
+        val merged = mergeSms(messages.filterNot { it.id in smsLocal.deleted }, this.messages, keepHistory = true)
+        val keepAll = cursor != null || smsWorkflow
+        val provisional = merged.asReversed().filter { it.direction == "out" && it.id.startsWith("sent:") }
+        if (provisional.isEmpty()) return copy(messages = if (keepAll) merged else merged.take(100), smsCursor = cursor)
+
+        val copiesByID = mutableMapOf<String, String>()
+        val matchedRequests = mutableMapOf<String, String>()
+        val available = merged.filter {
+            it.direction == "out" && (it.row != null || it.read != null) &&
+                it.confirmedRequest == null && !it.id.startsWith("sent:")
+        }.toMutableList()
+        for (copy in provisional) {
+            val match = available.filter { it.matchesSentCopy(copy, country) }
+                .minByOrNull { kotlin.math.abs(it.date - copy.date) } ?: continue
+            available.remove(match)
+            copiesByID[copy.id] = match.id
+            matchedRequests[match.id] = copy.confirmedRequest ?: copy.id.removePrefix("sent:")
+        }
+
+        val reconciled = merged.filterNot { it.id in copiesByID }.map { sms ->
+            matchedRequests[sms.id]?.let { sms.copy(confirmedRequest = it) } ?: sms
+        }
+        val starred = smsLocal.starred.mapTo(mutableSetOf()) { copiesByID[it] ?: it }
+        return copy(messages = if (keepAll) reconciled else reconciled.take(100), smsCursor = cursor,
+            smsLocal = smsLocal.copy(starred = starred))
+    }
 
     private val contactNames by lazy {
         buildMap {
@@ -222,7 +281,9 @@ internal class ReceiverVault(private val context: Context) {
         }
         ReceiverData(
             (journal?.optJSONArray("calls") ?: value.getJSONArray("calls")).read(100) { it.call(saved = true) },
-            value.getJSONArray("messages").let { it.read(it.length(), JSONObject::sms) },
+            value.getJSONArray("messages").let { it.read(it.length()) { row ->
+                row.sms()?.copy(confirmedRequest = row.opt("confirmedRequest") as? String)
+            } },
             value.getJSONArray("contacts").read(5_000, JSONObject::contact), value.optString("country"),
             (value.opt("smsCursor") as? String)?.let(SmsCursor::decode), value.opt("contactsVersion") as? String,
             value.optBoolean("smsWorkflow"), SmsLocal.decode(value.optJSONObject("smsLocal")),
@@ -306,7 +367,7 @@ internal class ReceiverVault(private val context: Context) {
             .put("messages", JSONArray(data.messages.map {
                 JSONObject().put("id", it.id).put("address", it.address)
                     .put("date", it.date).put("direction", it.direction).put("body", it.body)
-                    .put("row", it.row).put("read", it.read)
+                    .put("row", it.row).put("read", it.read).put("confirmedRequest", it.confirmedRequest)
             }))
             .put("contacts", JSONArray(data.contacts.map {
                 JSONObject().put("id", it.id).put("name", it.name).put("numbers", JSONArray(it.numbers))

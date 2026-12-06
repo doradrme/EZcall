@@ -154,4 +154,11 @@
     <string name="r_handset_audio_warning">L’audio delle chiamate non è pronto. Potresti non sentire la chiamata su questo telefono. Usa il telefono Android mittente per l’audio.</string>
     <string name="r_default_call_sim_hint">Imposta la SIM predefinita per le chiamate nelle impostazioni del telefono Android mittente.</string>
     <string name="r_receiver">Ricevitore</string>
+    <string name="r_call_sim">SIM per le chiamate</string>
+    <string name="r_sim_always_ask">Chiedi sempre</string>
+    <string name="r_select_all_contacts">Seleziona tutto</string>
+    <string name="r_deselect_all_contacts">Deseleziona tutto</string>
+    <string name="r_end_on_sender">Rifiuta o termina questa chiamata sul telefono mittente.</string>
+    <string name="r_sms_read_partial">Il telefono mittente non ha potuto aggiornare lo stato di lettura di tutti i messaggi.</string>
+    <string name="r_sms_read_unconfirmed">Il telefono mittente non ha confermato il cambio dello stato di lettura.</string>
 </resources>

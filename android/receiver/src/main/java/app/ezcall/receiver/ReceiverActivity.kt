@@ -325,9 +325,11 @@ open class ReceiverActivity : AppCompatActivity() {
         root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
         render()
-        savedInstanceState?.getBundle("dialDraft")?.takeIf { state.paired || pairKey.exists() }?.let {
+        val restoredDial = savedInstanceState?.getBundle("dialDraft")?.takeIf { state.paired || pairKey.exists() }
+        restoredDial?.let {
             dial(it.getString("initial").orEmpty(), it.getString("contact"), it)
         }
+        if (savedInstanceState == null) openDialRequest(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -335,6 +337,15 @@ open class ReceiverActivity : AppCompatActivity() {
         if (this !is IncomingCallActivity && intent.getBooleanExtra("audioTestReturn", false)) {
             if (intent.getBooleanExtra("audioTest", false)) showAudioTestSettings() else showSettings(true)
         }
+        if (this !is IncomingCallActivity) openDialRequest(intent)
+    }
+
+    private fun openDialRequest(intent: Intent) {
+        if (!state.paired) return
+        val number = intent.getStringExtra(DIAL_NUMBER)?.let(::receiverDialNumber) ?: return
+        closeDial()
+        showSettings(false)
+        dial(number, intent.getStringExtra(DIAL_CONTACT)?.take(256))
     }
 
     private fun applyScreenInsets(root: View) {
@@ -877,6 +888,12 @@ open class ReceiverActivity : AppCompatActivity() {
         renderCall()
         dialUpdate?.invoke()
 
+        if (selectingSms && selectedSmsThreads.isNotEmpty()) {
+            selectedSmsThreads.retainAll(state.visibleMessages().mapTo(mutableSetOf()) {
+                conversationKey(it.address, state.data.country)
+            })
+            if (selectedSmsThreads.isEmpty()) selectingSms = false
+        }
         renderDirectoryTools()
         val action = when (activeTab) {
             Destination.MESSAGES -> R.string.r_new_sms
@@ -1063,13 +1080,20 @@ open class ReceiverActivity : AppCompatActivity() {
         }
         val test = state.audioTest?.takeIf { call?.id == it.id }?.log
         val checklist = test?.audioChecks()
-        val callDetail = if (call != null && (state.pendingCall || !state.connected || call.state != "ringing")) {
-            receiverNotice(state.detail)
-        } else ""
+        val canEnd = call?.let { ReceiverService.current?.canEnd(it.id) } == true
+        val canTone = call?.let { ReceiverService.current?.canSendTone(it.id) } == true
+        val callDetail = state.callError?.takeIf { it.first == call?.id }?.second?.let(::receiverNotice)
+            ?: when {
+                call == null -> ""
+                state.pendingCall || !state.connected -> receiverNotice(state.detail)
+                !canEnd && !state.canEndRealCalls && !call.simulated && canOperate(call) -> getString(R.string.r_end_on_sender)
+                call.state != "ringing" -> receiverNotice(state.detail)
+                else -> ""
+            }
         val locked = this is IncomingCallActivity && getSystemService(KeyguardManager::class.java).isKeyguardLocked
         val callContents = listOf(call, name, state.pendingCall, state.canControlCurrentCall, callDetail,
             state.microphoneOffered, state.microphoneAvailable, state.microphoneLive, checklist, locked,
-            state.callControls, state.managedCalls, state.callTransport)
+            state.callControls, state.managedCalls, state.callTransport, canEnd, canTone)
         if (this !is IncomingCallActivity) presentRingingCall { closeDial() }
         if (callPanelContents == callContents) return
         callPanelContents = callContents
@@ -1079,7 +1103,7 @@ open class ReceiverActivity : AppCompatActivity() {
 
         val ringing = call.state == "ringing"
         if (this is IncomingCallActivity) {
-            renderCallScreen(call, name.orEmpty(), callDetail, locked)
+            renderCallScreen(call, name.orEmpty(), callDetail, locked, canEnd)
             return
         }
         callPanel.setCardBackgroundColor(color(MaterialR.attr.colorPrimaryContainer))
@@ -1119,7 +1143,7 @@ open class ReceiverActivity : AppCompatActivity() {
                         else microphone { ReceiverService.current?.enableMicrophone(call.id, it) }
                     }.apply { isEnabled = !state.pendingCall }, fullWidth(bottom = 4))
                 }
-                addView(button(if (ringing) getString(R.string.r_decline) else getString(R.string.r_end_call), R.drawable.receiver_end, danger = true) {
+                if (canEnd) addView(button(if (ringing) getString(R.string.r_decline) else getString(R.string.r_end_call), R.drawable.receiver_end, danger = true) {
                     ReceiverService.current?.end(call.id)
                 }.apply { isEnabled = !state.pendingCall }, fullWidth(top = if (ringing) 4 else 0))
                 addDeclineWithSms(call)
@@ -1150,6 +1174,11 @@ open class ReceiverActivity : AppCompatActivity() {
         }
 
     private fun LinearLayout.addRemoteControls(call: ReceivedCall) {
+        if (ReceiverService.current?.canSendTone(call.id) == true && !state.pendingCall) {
+            addView(button(getString(R.string.r_call_keypad), 0, secondary = true) {
+                showCallKeypad(R.string.r_call_keypad) { ReceiverService.current?.tone(call.id, it) }
+            }, fullWidth(top = 4))
+        }
         val control = call.control ?: return
         if (!state.connected || !state.canControl || !state.callControls || state.pendingCall) return
         fun command(label: Int, id: String, action: String) {
@@ -1163,9 +1192,6 @@ open class ReceiverActivity : AppCompatActivity() {
         if (control.owned && call.state == "active") {
             if (control.hold) command(R.string.r_call_hold, call.id, "hold")
             command(R.string.r_call_handset, call.id, "handset")
-            addView(button(getString(R.string.r_call_keypad), 0, secondary = true) {
-                showCallKeypad(R.string.r_call_keypad) { ReceiverService.current?.tone(call.id, it) }
-            }, fullWidth(top = 4))
         }
         val held = state.managedCalls.values.firstOrNull {
             it.state == "held" && it.control?.let { control -> control.owned && control.hold } == true
@@ -1176,7 +1202,7 @@ open class ReceiverActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderCallScreen(call: ReceivedCall, name: String, detail: String, locked: Boolean) {
+    private fun renderCallScreen(call: ReceivedCall, name: String, detail: String, locked: Boolean, canEnd: Boolean) {
         val ringing = call.state == "ringing"
         val dialing = call.state == "dialing"
         val ink = MaterialR.attr.colorOnPrimaryContainer
@@ -1231,14 +1257,14 @@ open class ReceiverActivity : AppCompatActivity() {
             }, fullWidth(top = 12))
             addView(View(this@ReceiverActivity), LinearLayout.LayoutParams(1, dp(32), 1f))
             if (dialing) {
-                addView(button(getString(R.string.r_end_call), R.drawable.receiver_end, danger = true) {
+                if (canEnd) addView(button(getString(R.string.r_end_call), R.drawable.receiver_end, danger = true) {
                     ReceiverService.current?.end(call.id)
                 }.apply { isEnabled = state.detail != "Ending the call…" }, fullWidth())
             } else if (state.canControlCurrentCall && canOperate(call)) {
                 val enabled = !state.pendingCall
                 addView(row().apply {
                     if (ringing) {
-                        addView(callCircle(R.string.r_decline, R.drawable.receiver_end, danger = true, enabled = enabled) {
+                        if (canEnd) addView(callCircle(R.string.r_decline, R.drawable.receiver_end, danger = true, enabled = enabled) {
                             ReceiverService.current?.end(call.id)
                         }, actionWidth())
                         addView(callCircle(R.string.r_answer, R.drawable.ic_call, danger = false, enabled = enabled) {
@@ -1256,7 +1282,7 @@ open class ReceiverActivity : AppCompatActivity() {
                                 else microphone { ReceiverService.current?.enableMicrophone(call.id, it) }
                             }, actionWidth())
                         }
-                        addView(callCircle(R.string.r_end_call, R.drawable.receiver_end, danger = true, enabled = enabled) {
+                        if (canEnd) addView(callCircle(R.string.r_end_call, R.drawable.receiver_end, danger = true, enabled = enabled) {
                             ReceiverService.current?.end(call.id)
                         }, actionWidth())
                     }
@@ -1818,6 +1844,7 @@ open class ReceiverActivity : AppCompatActivity() {
         addView(settingsGroup {
                     addView(SettingRow(R.drawable.ic_call, getString(R.string.r_phone_account), opensPage = true, click = ::openPhoneAccounts)
                         .apply { updateDetail(getString(R.string.r_phone_account_detail)) })
+                    addView(callSimSetting())
                     microphoneSetting = SettingRow(R.drawable.receiver_mic, getString(R.string.r_settings_microphone), opensPage = true) {
                         if (microphoneAllowed() || microphoneDenied && !shouldShowRequestPermissionRationale(permission.RECORD_AUDIO)) {
                             openAppSettings()
@@ -1831,6 +1858,24 @@ open class ReceiverActivity : AppCompatActivity() {
 
     private fun settingsHeading(title: Int) = heading(getString(title), R.style.TextAppearance_ezcall_TitleSmall,
         androidx.appcompat.R.attr.colorPrimary)
+
+    private val callSimPreferences get() = getSharedPreferences("receiver_call_settings", MODE_PRIVATE)
+    private val alwaysAskForCallSim get() = callSimPreferences.getBoolean("always_ask_sim", false)
+
+    private fun callSimSetting(): SettingRow {
+        val options = intArrayOf(R.string.ez_sim_default, R.string.r_sim_always_ask)
+        lateinit var row: SettingRow
+        row = SettingRow(R.drawable.tools_sim, getString(R.string.r_call_sim), opensPage = true) {
+            ModalSheetBuilder(this).setTitle(R.string.r_call_sim)
+                .setSingleChoiceItems(options.map(::getString).toTypedArray(), if (alwaysAskForCallSim) 1 else 0) { dialog, index ->
+                    callSimPreferences.edit().putBoolean("always_ask_sim", index == 1).apply()
+                    row.updateDetail(getString(options[index]))
+                    dialog.dismiss()
+                }.setNegativeButton(android.R.string.cancel, null).show()
+        }
+        row.updateDetail(getString(options[if (alwaysAskForCallSim) 1 else 0]))
+        return row
+    }
 
     private fun openSupport() = support.open(R.layout.support_wallets, ReceiverSupportActivity::class.java)
 
@@ -2052,14 +2097,19 @@ open class ReceiverActivity : AppCompatActivity() {
             return
         }
         val selection = BooleanArray(contacts.size)
+        fun updateButtons(dialog: androidx.appcompat.app.AlertDialog) {
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).isEnabled = selection.any { it }
+            dialog.getButton(DialogInterface.BUTTON_NEUTRAL).setText(
+                if (selection.all { it }) R.string.r_deselect_all_contacts else R.string.r_select_all_contacts)
+        }
         val picker = com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
             .setTitle(R.string.r_import_device_contacts)
             .setMultiChoiceItems(contacts.map(::contactTitle).toTypedArray(), selection) { dialog, index, checked ->
                 selection[index] = checked
-                (dialog as androidx.appcompat.app.AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE)
-                    .isEnabled = selection.any { it }
+                updateButtons(dialog as androidx.appcompat.app.AlertDialog)
             }
             .setNegativeButton(android.R.string.cancel, null)
+            .setNeutralButton(R.string.r_select_all_contacts, null)
             .setPositiveButton(R.string.r_import_contacts) { _, _ ->
                 val selected = contacts.filterIndexed { index, _ -> selection[index] }
                 runCatching { DeviceContactsStore(this).importContacts(selected) }
@@ -2069,7 +2119,12 @@ open class ReceiverActivity : AppCompatActivity() {
                         Toast.makeText(this, R.string.r_device_contacts_imported, Toast.LENGTH_SHORT).show()
                     }.onFailure { Toast.makeText(this, R.string.r_contact_failed, Toast.LENGTH_SHORT).show() }
             }.show()
-        picker.getButton(DialogInterface.BUTTON_POSITIVE).isEnabled = false
+        picker.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener {
+            selection.fill(!selection.all { it })
+            selection.indices.forEach { index -> picker.listView.setItemChecked(index, selection[index]) }
+            updateButtons(picker)
+        }
+        updateButtons(picker)
     }
 
     private fun openSystemSettings(intent: Intent) {
@@ -2414,15 +2469,15 @@ open class ReceiverActivity : AppCompatActivity() {
         }
         val call = button(getString(R.string.r_call), R.drawable.ic_call) {
             val typed = input.text.toString().trim()
-            val sim = simPicker.request
             if (PhoneToolsActivity.isCarrierCode(typed)) {
+                val sim = simPicker.request ?: state.simRoutes?.default(calls = true)
                 closeDial()
                 startActivity(Intent(this, PhoneToolsActivity::class.java).putExtra(PhoneToolsActivity.KEYPAD_CODE, typed)
                     .apply { if (sim != null) putExtra(PhoneToolsActivity.KEYPAD_SIM, sim) })
                 return@button
             }
             val number = receiverDialNumber(typed) ?: return@button
-            fun submit() {
+            fun submit(sim: Int?) {
                 failure = null
                 submitting = true
                 updateActions()
@@ -2448,15 +2503,23 @@ open class ReceiverActivity : AppCompatActivity() {
                 }
                 if (state.audioMode == "two_way") microphone(place) else place(false)
             }
-            if (state.audioMode != "two_way" && !handsetCallAudioAcknowledged(this)) {
-                ModalSheetBuilder(this).setTitle(R.string.r_handset_audio_title)
-                    .setMessage(R.string.r_handset_audio_warning)
-                    .setPositiveButton(R.string.r_call) { _, _ ->
-                        acknowledgeHandsetCallAudio(this)
-                        submit()
-                    }
+            fun confirmCall(sim: Int?) {
+                if (state.audioMode != "two_way" && !handsetCallAudioAcknowledged(this)) {
+                    ModalSheetBuilder(this).setTitle(R.string.r_handset_audio_title)
+                        .setMessage(R.string.r_handset_audio_warning)
+                        .setPositiveButton(R.string.r_call) { _, _ ->
+                            acknowledgeHandsetCallAudio(this)
+                            submit(sim)
+                        }
+                        .setNegativeButton(android.R.string.cancel, null).show()
+                } else submit(sim)
+            }
+            if (callSimChoiceRequired(state.simRoutes, alwaysAskForCallSim)) {
+                val lines = state.simRoutes?.available(calls = true).orEmpty()
+                if (lines.isNotEmpty()) ModalSheetBuilder(this).setTitle(R.string.ez_sim_choose)
+                    .setItems(lines.map { it.label }.toTypedArray()) { _, index -> confirmCall(lines[index].id) }
                     .setNegativeButton(android.R.string.cancel, null).show()
-            } else submit()
+            } else confirmCall(simPicker.request)
         }
         updateActions = update@{
             if (request != null && state.inCall?.id == request) {
@@ -2470,6 +2533,8 @@ open class ReceiverActivity : AppCompatActivity() {
             val typed = input.text?.toString().orEmpty()
             val carrier = PhoneToolsActivity.isCarrierCode(typed)
             val valid = carrier || receiverDialNumber(typed) != null
+            val mustChooseSim = !carrier && callSimChoiceRequired(state.simRoutes, alwaysAskForCallSim)
+            val canChooseSim = state.simRoutes?.available(calls = true)?.isNotEmpty() == true
             call.setText(if (carrier) R.string.ez_tools_ussd else R.string.r_call)
             val contactTitle = contact?.takeIf { typed == initial }.orEmpty()
             title.updateText(contactTitle)
@@ -2489,7 +2554,8 @@ open class ReceiverActivity : AppCompatActivity() {
             val status = when {
                 reason != 0 -> getString(reason)
                 failure != null -> failure.orEmpty()
-                !carrier && state.simRoutes?.needsSystemCallSim == true -> getString(R.string.r_default_call_sim_hint)
+                !carrier && (state.simRoutes?.needsSystemCallSim == true || (mustChooseSim && !canChooseSim)) ->
+                    getString(R.string.r_default_call_sim_hint)
                 else -> ""
             }
             dialStatus.isVisible = status.isNotBlank()
@@ -2497,7 +2563,8 @@ open class ReceiverActivity : AppCompatActivity() {
                 else MaterialR.attr.colorOnSurfaceVariant))
             dialStatus.updateText(status)
             simPicker.render(reason == 0)
-            call.isEnabled = reason == 0 && valid && (carrier || simPicker.canUse)
+            if (mustChooseSim) simPicker.isVisible = false
+            call.isEnabled = reason == 0 && valid && (carrier || if (mustChooseSim) canChooseSim else simPicker.canUse)
         }
         input.doAfterTextChanged { failure = null; updateActions() }
         pad.addView(dialStatus, fullWidth(top = 4))
@@ -2918,6 +2985,11 @@ open class ReceiverActivity : AppCompatActivity() {
     private fun TextView.singleLine() = apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
 
     companion object {
+        private const val DIAL_NUMBER = "app.ezcall.receiver.DIAL_NUMBER"
+        private const val DIAL_CONTACT = "app.ezcall.receiver.DIAL_CONTACT"
+        internal fun dialIntent(context: Context, number: String, contact: String?) =
+            Intent(context, ReceiverActivity::class.java).putExtra(DIAL_NUMBER, number).putExtra(DIAL_CONTACT, contact)
+
         private const val PHOTO = 102
         private const val NEARBY = 103
         private const val NOTIFICATIONS = 104

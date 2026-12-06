@@ -154,4 +154,11 @@
     <string name="r_handset_audio_warning">El audio de llamadas no está listo. Es posible que no oigas la llamada en este teléfono. Usa el teléfono Android emisor para el audio.</string>
     <string name="r_default_call_sim_hint">Configura la SIM predeterminada para llamadas en los ajustes del teléfono Android emisor.</string>
     <string name="r_receiver">Receptor</string>
+    <string name="r_call_sim">SIM para llamadas</string>
+    <string name="r_sim_always_ask">Preguntar siempre</string>
+    <string name="r_select_all_contacts">Seleccionar todo</string>
+    <string name="r_deselect_all_contacts">Deseleccionar todo</string>
+    <string name="r_end_on_sender">Rechaza o finaliza esta llamada en el teléfono emisor.</string>
+    <string name="r_sms_read_partial">El teléfono emisor no pudo actualizar el estado de lectura de todos los mensajes.</string>
+    <string name="r_sms_read_unconfirmed">El teléfono emisor no confirmó el cambio de estado de lectura.</string>
 </resources>

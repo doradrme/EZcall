@@ -154,4 +154,11 @@
     <string name="r_handset_audio_warning">صوت المكالمة غير جاهز. قد لا تسمع المكالمة على هذا الهاتف. استخدم هاتف Android المُرسِل للصوت.</string>
     <string name="r_default_call_sim_hint">اضبط شريحة الاتصال الافتراضية في الإعدادات على هاتف Android المُرسِل.</string>
     <string name="r_receiver">المستقبِل</string>
+    <string name="r_call_sim">شريحة SIM للمكالمات</string>
+    <string name="r_sim_always_ask">اسأل دائمًا</string>
+    <string name="r_select_all_contacts">تحديد الكل</string>
+    <string name="r_deselect_all_contacts">إلغاء تحديد الكل</string>
+    <string name="r_end_on_sender">ارفض هذه المكالمة أو أنهِها على الهاتف المُرسِل.</string>
+    <string name="r_sms_read_partial">تعذّر على الهاتف المُرسِل تحديث حالة القراءة لكل الرسائل.</string>
+    <string name="r_sms_read_unconfirmed">لم يؤكّد الهاتف المُرسِل تحديث حالة القراءة.</string>
 </resources>

@@ -154,4 +154,11 @@
     <string name="r_handset_audio_warning">Arama sesi hazır değil. Bu telefonda aramayı duyamayabilirsiniz. Ses için gönderici Android telefonu kullanın.</string>
     <string name="r_default_call_sim_hint">Gönderici Android telefonun ayarlarında varsayılan arama SIM kartını seçin.</string>
     <string name="r_receiver">Alıcı</string>
+    <string name="r_call_sim">Arama SIM kartı</string>
+    <string name="r_sim_always_ask">Her zaman sor</string>
+    <string name="r_select_all_contacts">Tümünü seç</string>
+    <string name="r_deselect_all_contacts">Tümünün seçimini kaldır</string>
+    <string name="r_end_on_sender">Bu aramayı gönderen telefonda reddedin veya sonlandırın.</string>
+    <string name="r_sms_read_partial">Gönderen telefon tüm mesajların okunma durumunu güncelleyemedi.</string>
+    <string name="r_sms_read_unconfirmed">Gönderen telefon okunma durumu güncellemesini onaylamadı.</string>
 </resources>
