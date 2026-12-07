@@ -238,6 +238,15 @@ class ReceiverDataTest {
         assertEquals(listOf(other, history), data.recentCalls)
     }
 
+    @Test fun closingAnInterruptedCallLetsImportedHistoryReplaceIt() {
+        val interrupted = ReceivedCall("interrupted", "1234567", 20_000, "active", false, kind = CallKind.OUTGOING)
+        val other = interrupted.copy(id = "other", date = 50_000)
+        val imported = interrupted.copy(id = "history:42", state = "ended", duration = 60)
+        val data = ReceiverData(calls = listOf(interrupted, other), importedCalls = listOf(imported))
+
+        assertEquals(listOf(other, imported), data.closeCallHistory(matching = interrupted.id).recentCalls)
+    }
+
     @Test fun smsSizeUsesTheSendersUtf8ByteLimit() {
         assertTrue(Wire.validSmsBody("س".repeat(512)))
         assertFalse(Wire.validSmsBody("س".repeat(513)))

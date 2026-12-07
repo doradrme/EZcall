@@ -38,6 +38,13 @@ internal object Wire {
             doFinal(data)
         }
 
+    fun smsLanSession(key: ByteArray, central: Boolean = false): Session {
+        require(key.size == 32)
+        val c2a = hmac(key, "xcall/v1/sms-lan/c2a".toByteArray())
+        val a2c = hmac(key, "xcall/v1/sms-lan/a2c".toByteArray())
+        return if (central) Session(a2c, c2a, byteArrayOf()) else Session(c2a, a2c, byteArrayOf())
+    }
+
     fun derive(psk: ByteArray, shared: ByteArray, client: ByteArray, server: ByteArray, central: Boolean = false): Session {
         val salt = hmac(psk, "xcall/v1/kdf".toByteArray() + client + server)
         val prk = hmac(salt, shared)

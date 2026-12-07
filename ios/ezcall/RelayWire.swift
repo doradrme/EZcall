@@ -29,7 +29,7 @@ enum RelayWire {
     static let readyCapabilities = [
         "type": "ready", "unpair": "1", "audio_pairs": "1", "call_progress": "1",
         "audio_route_v2": "1", "lan_audio": "1", "lan_pcm_10": "1", "call_controls": "1",
-        "call_ownership": "1", "ping_reply": "1", "sms_tombstones": "1"
+        "call_ownership": "1", "ping_reply": "1", "sms_tombstones": "1", "sms_lan_v1": "1"
     ]
 
     static func pairingSecret(_ input: String) -> Data? {
@@ -188,6 +188,18 @@ struct SecureLink {
     private var writeCounter: UInt64 = 0
     private var readCounter: UInt64 = 0
 
+    init(smsLanKey: Data) throws {
+        guard smsLanKey.count == 32 else { throw WireError.malformed }
+        let key = SymmetricKey(data: smsLanKey)
+        func derive(_ direction: String) -> SymmetricKey {
+            SymmetricKey(data: Data(HMAC<SHA256>.authenticationCode(
+                for: Data("xcall/v1/sms-lan/\(direction)".utf8), using: key)))
+        }
+        outgoing = derive("c2a")
+        incoming = derive("a2c")
+        next = Data()
+    }
+
     init(secret: Data, clientKey: P256.KeyAgreement.PrivateKey, response: Data) throws {
         guard secret.count == 32, response.count == 98, response.first == 2 else {
             throw WireError.malformed
@@ -245,5 +257,26 @@ struct SecureLink {
         return plaintext
     }
 
+}
+
+struct SmsLanProgress {
+    private(set) var remaining: Int
+    private var completion: Data?
+    var committablePayload: Data? { remaining == 0 ? completion : nil }
+
+    init(frames: Int) throws {
+        guard (1...6_000).contains(frames) else { throw WireError.malformed }
+        remaining = frames
+    }
+
+    mutating func recordFrame() throws {
+        guard remaining > 0 else { throw WireError.malformed }
+        remaining -= 1
+    }
+
+    mutating func recordCompletion(_ payload: Data) throws {
+        guard completion == nil else { throw WireError.malformed }
+        completion = payload
+    }
 }
 

@@ -88,20 +88,27 @@ struct AudioJitterCheck {
         precondition(pull(&longCall).last == 0.5)
 
         let start = ContinuousClock.now
-        var report = CallAudioReport(device: "test iPhone", timestamp: Date(timeIntervalSince1970: 0), started: start)
+        var report = CallAudioReport(timestamp: Date(timeIntervalSince1970: 0), started: start)
         report.bluetoothBlocked(at: start)
         report.bluetoothBlocked(at: start.advanced(by: .milliseconds(30)))
         report.bluetoothWritable(at: start.advanced(by: .milliseconds(620)))
         report.bluetoothWritable(at: start.advanced(by: .milliseconds(900)))
-        report.add("Microphone tap started", at: start.advanced(by: .milliseconds(10)))
+        report.add(.microphoneTapStarted, at: start.advanced(by: .milliseconds(10)))
         report.encoded = 4
         report.submitted = 3
         report.expired = 1
-        precondition(report.text.contains("Audio offer at 1970-01-01T00:00:00Z"))
-        precondition(report.text.contains("+10 ms  Microphone tap started"))
-        precondition(report.text.contains("+620 ms  Bluetooth write paused for 620ms"))
-        precondition(report.text.components(separatedBy: "Bluetooth write paused").count == 2)
-        precondition(report.text.contains("encoded=4 submitted=3 expired=1"))
+        let payload = report.diagnostics
+        let events = payload["events"] as! [[String: Any]]
+        let uplink = payload["uplink"] as! [String: Any]
+        precondition(payload["started_at_ms"] as? Int64 == 0)
+        precondition(events.compactMap { $0["code"] as? String } == ["microphone_tap_started", "bluetooth_write_paused"])
+        precondition(events.compactMap { $0["elapsed_ms"] as? Int } == [10, 620])
+        precondition(events[1]["duration_ms"] as? Int == 620)
+        precondition(uplink["encoded"] as? Int == 4 && uplink["submitted"] as? Int == 3 && uplink["expired"] as? Int == 1)
+        precondition(JSONSerialization.isValidJSONObject(payload))
+
+        for _ in 0..<55 { report.add(.routeChanged) }
+        precondition((report.diagnostics["events"] as? [[String: Any]])?.count == 50)
 
         print("Audio jitter checks passed")
     }

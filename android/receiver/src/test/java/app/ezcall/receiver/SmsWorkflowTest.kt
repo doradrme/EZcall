@@ -73,6 +73,25 @@ class SmsWorkflowTest {
         assertNull(smsCopyCode("Loved “OTP: ABC123”"))
     }
 
+    @Test fun persianServiceCodesWorkForCopyAndAutofill() {
+        val now = 1_000_000L
+        val fixture = ReceivedSms("otp", "Shop", "", now, "in")
+        for (body in listOf(
+            "Snapp!\n04829",
+            "۰۴۸۲۹\nدیجی‌کالا",
+            "دیجی‌کالا\nکد تأیید ورود شما به دیجی‌کالا: \u200F۰۴۸۲۹\nاعتبار کد: ۱۲۰ ثانیه",
+            "رمز یک‌بارمصرف: ۰۴۸۲۹\nشناسه درخواست: ۹۸۷۶۵"
+        )) {
+            assertEquals("04829", smsCopyCode(body))
+            assertEquals(RelayOtp("04829", null), relayOtp(fixture.copy(body = body), now))
+        }
+        val tracking = "کد پیگیری: ۰۴۸۲۹"
+        assertNull(smsCopyCode(tracking))
+        assertNull(relayOtp(fixture.copy(body = tracking), now))
+        assertEquals("04829", smsCopyCode("کد ورود: ۰۴۸۲۹\n@example.com #۰۴۸۲۹"))
+        assertNull(relayOtp(fixture.copy(body = "OTP: 04829\n@bad"), now))
+    }
+
     @Test fun syncTombstonesValidateAndRemoveLocalMessageStateBeforeMerging() {
         val id = "a".repeat(64)
         val valid = org.json.JSONArray(listOf(id))
@@ -90,6 +109,33 @@ class SmsWorkflowTest {
         assertEquals(listOf(kept), after.messages)
         assertEquals(SmsLocal(deleted = setOf(id)), after.smsLocal)
         assertTrue(after.recentOtpSuggestions(now).none())
+    }
+
+    @Test fun rowReceiptsDeleteOnlyTheIntendedSimAcrossCacheReloadAndReplay() {
+        val legacy = "a".repeat(64)
+        val variant = "b".repeat(64)
+        val cached = ReceivedSms(legacy, "Shop", "Fixture", 100, "in", row = 10)
+        val primary = cached.copy(row = 11)
+        val secondary = cached.copy(id = variant)
+        val local = SmsLocal(read = mapOf(legacy to true), pending = setOf(legacy), starred = setOf(legacy))
+        val before = ReceiverData(messages = listOf(cached), smsLocal = local)
+        val wire = org.json.JSONObject("""{"rows":[{"id":"$variant","row":10,"legacy":"$legacy"}]}""")
+        val receipt = checkNotNull(wire.smsDeletionReceipts(1)).single()
+        assertTrue(receipt.matches(cached))
+        assertFalse(receipt.matches(primary))
+        val deletedSecondary = before.deletingSms(setOf(variant), listOf(receipt))
+        assertTrue(deletedSecondary.messages.isEmpty())
+        val restored = deletedSecondary.copy(smsLocal = SmsLocal.decode(deletedSecondary.smsLocal.encode()))
+        assertEquals(listOf(primary), restored.mergeSmsPage(listOf(secondary, cached, primary), null).messages)
+
+        val deletedPrimary = before.deletingSms(setOf(legacy), listOf(SmsDeletionReceipt(legacy, 11, legacy)))
+        assertEquals(listOf(cached), deletedPrimary.messages)
+        assertEquals(listOf(cached), deletedPrimary.deletingSms(setOf(legacy)).messages)
+        val refreshed = deletedPrimary.mergeSmsPage(listOf(primary, secondary), null)
+        assertEquals(listOf(secondary), refreshed.messages)
+        assertEquals(setOf(variant), refreshed.smsLocal.pending)
+        assertEquals(mapOf(variant to true), refreshed.smsLocal.read)
+        assertEquals(setOf(variant), refreshed.smsLocal.starred)
     }
 
     @Test fun autofillSelectionUsesTheLatestCodeFromTheChosenSource() {
@@ -175,5 +221,11 @@ class SmsWorkflowTest {
         val synced = previous.mergeSmsPage(page, app.ezcall.android.SmsCursor.START)
         assertEquals(listOf(recent), synced.newSyncedSmsAlerts(previous, page, now))
         assertTrue(synced.newSyncedSmsAlerts(previous.copy(smsImportComplete = false), page, now).isEmpty())
+        val importing = previous.copy(smsImportComplete = false)
+        val beforeImport = recent.copy(id = "history", date = now - 90_000)
+        val importPage = page + beforeImport
+        val duringImport = importing.mergeSmsPage(importPage, app.ezcall.android.SmsCursor.START)
+        assertEquals(listOf(recent), duringImport.newSyncedSmsAlerts(importing, importPage, now, now - 60_000))
+        assertTrue(duringImport.newSyncedSmsAlerts(duringImport, importPage, now, now - 60_000).isEmpty())
     }
 }

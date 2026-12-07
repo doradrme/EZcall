@@ -43,18 +43,35 @@ internal class SenderSmsInbox(private val context: Context) {
     private val identityPreferences by lazy { context.getSharedPreferences("sms_identities", Context.MODE_PRIVATE) }
     private val identities by lazy { mutableMapOf<String, SmsIdentity>() }
 
-    data class Deletion(val id: String, val legacyAlias: String? = null, val row: Long? = null)
+    data class Deletion(val id: String, val legacyAlias: String? = null, val row: Long? = null) {
+        fun packet() = JSONObject().put("id", id).put("row", row).put("legacy", legacyAlias)
+    }
 
-    fun confirmedDeletion(id: String, row: Long? = null): Boolean {
-        if (!SMS_ID.matches(id) || !canDelete()) return false
-        if (deletionReceipts.contains(id)) return true
-        return row != null && deletionReceipts.all.values.any {
-            it is String && it.substringAfter(':') == "$row:$id"
+    fun confirmedDeletion(id: String, row: Long? = null) = deletionReceipt(id, row) != null
+
+    fun deletionReceipt(id: String, row: Long? = null): Deletion? {
+        if (!SMS_ID.matches(id) || !canDelete()) return null
+        if (deletionReceipts.contains(id)) {
+            val receipt = decodeDeletion(id, runCatching { deletionReceipts.getString(id, null) }.getOrNull())
+            if (row == null && receipt.legacyAlias != id || receipt.row == null || row == receipt.row) return receipt
+        }
+        return row?.let {
+            deletionReceipts.all.entries.firstNotNullOfOrNull { (key, value) ->
+                decodeDeletion(key, value).takeIf { receipt -> receipt.row == row && receipt.legacyAlias == id }
+            }
         }
     }
 
-    fun deletedIDs(): List<String> = deletionReceipts.all.entries
-        .filter { SMS_ID.matches(it.key) }.sortedByDescending { receiptDate(it.value) }.take(HISTORY).map { it.key }
+    fun deletions(): List<Deletion> = deletionReceipts.all.entries
+        .filter { SMS_ID.matches(it.key) }.sortedByDescending { receiptDate(it.value) }.take(HISTORY)
+        .map { (id, value) -> decodeDeletion(id, value) }
+
+    private fun decodeDeletion(id: String, value: Any?): Deletion {
+        val parts = (value as? String)?.split(':', limit = 3)
+        val row = parts?.getOrNull(1)?.toLongOrNull()?.takeIf { it > 0 }
+        val legacy = parts?.getOrNull(2)?.takeIf(SMS_ID::matches)
+        return Deletion(id, legacy, row)
+    }
 
     fun rememberDeletions(deletions: Collection<Deletion>) {
         val receipts = deletionReceipts.all
@@ -65,8 +82,8 @@ internal class SenderSmsInbox(private val context: Context) {
         if (evict > 0) receipts.entries.filterNot { it.key in ids }.sortedBy { receiptDate(it.value) }
             .take(evict).forEach { editor.remove(it.key) }
         deletions.forEach {
-            if (it.legacyAlias == null) editor.putLong(it.id, now)
-            else editor.putString(it.id, "$now:${it.row}:${it.legacyAlias}")
+            if (it.row == null) editor.putLong(it.id, now)
+            else editor.putString(it.id, "$now:${it.row}:${it.legacyAlias.orEmpty()}")
         }
         editor.commit()
     }
@@ -103,7 +120,11 @@ internal class SenderSmsInbox(private val context: Context) {
                 "${Sms._ID} = ? AND ${Sms.TYPE} = ? AND ${Sms.DATE} = ? AND ${Sms.DATE_SENT} IS ? AND ${Sms.ADDRESS} IS ? AND ${Sms.BODY} IS ? AND ${Sms.SUBSCRIPTION_ID} IS ?",
                 arrayOf(row.toString(), cursor.getString(4), cursor.getString(2), cursor.getString(3),
                     cursor.getString(0), cursor.getString(1), cursor.getString(7))) == 1
-            if (removed) onRemoved(Deletion(current, legacy.takeIf { it != current }, row))
+            if (removed) {
+                val identity = identities[legacy] ?: SmsIdentity.decode(identityPreferences.getString(legacy, null))
+                // A self-alias marks a primary digest that older receivers may attach to another SIM row.
+                onRemoved(Deletion(current, legacy.takeIf { it != current || identity?.collision == true }, row))
+            }
             confirmed = removed
         }
         return confirmed

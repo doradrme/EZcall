@@ -1,5 +1,6 @@
 package app.ezcall.android
 
+import android.telephony.TelephonyManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -31,6 +32,30 @@ class RelayRecoveryTest {
         assertFalse(dial.canCancel("dial", null, 5_000))
         assertFalse(dial.canCancel("dial", incoming, 4_999))
         assertFalse(dial.canCancel("other", null, 4_999))
+    }
+
+    @Test fun legacyHangupRequiresTheMatchingSimToBeTheOnlyCall() {
+        val active = RelayService.Call("call", "", 0, "active", sim = 4)
+        val idle = TelephonyManager.CALL_STATE_IDLE
+        val offHook = TelephonyManager.CALL_STATE_OFFHOOK
+        val ringing = TelephonyManager.CALL_STATE_RINGING
+        assertTrue(active.matchesLegacyForeground("call", mapOf(4 to offHook, 5 to idle)))
+        assertFalse(active.matchesLegacyForeground("old-call", mapOf(4 to offHook)))
+        assertFalse(active.matchesLegacyForeground("call", mapOf(5 to offHook)))
+        assertFalse(active.matchesLegacyForeground("call", mapOf(4 to offHook, 5 to ringing)))
+        assertFalse(active.matchesLegacyForeground("call", mapOf(4 to ringing)))
+        assertTrue(active.copy(state = "ringing").matchesLegacyForeground("call", mapOf(4 to ringing)))
+        assertFalse(active.copy(state = "ended").matchesLegacyForeground("call", mapOf(4 to offHook)))
+    }
+
+    @Test fun canceledDialHidesOnlyItsSnapshotWhileTelecomDisconnects() {
+        val dial = RelayService.Dial("dial", "1234567", 5_000)
+        val canceled = RelayService.CanceledDial(dial, "receiver")
+        assertFalse(canceled.hides("dial", 4_999))
+        canceled.disconnectRequested = true
+        assertTrue(canceled.hides("dial", 4_999))
+        assertFalse(canceled.hides("incoming", 4_999))
+        assertFalse(canceled.hides("dial", 5_000))
     }
 
     @Test fun revokingCallerSharingHidesIncomingNumbersAndKeepsReceiverDialedNumbers() {
@@ -66,5 +91,18 @@ class RelayRecoveryTest {
     @Test fun retriesBackOffAndKeepTryingAtTheLimit() {
         val delays = generateSequence(1_000L, RelayService::nextRetryDelay).take(8).toList()
         assertEquals(listOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 30_000L, 30_000L, 30_000L), delays)
+    }
+
+    @Test fun audioRecoveryStopsAfterTwoRetriesAndAWorkingRouteResetsTheBudget() {
+        val budget = RelayService.AudioRetryBudget(maxRetries = 2)
+        assertTrue(budget.reserve("call"))
+        budget.routeActive("call")
+        assertTrue(budget.reserve("call"))
+        assertTrue(budget.reserve("call"))
+        assertFalse(budget.reserve("call"))
+        budget.routeActive("call")
+        assertFalse(budget.start("call"))
+        assertTrue(budget.start("next-call"))
+        assertTrue(budget.reserve("next-call"))
     }
 }

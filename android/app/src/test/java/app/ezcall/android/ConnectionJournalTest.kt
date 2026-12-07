@@ -63,4 +63,53 @@ class ConnectionJournalTest {
         assertEquals(listOf("Android route failed" to 1), summary.audioFailures)
         assertNull(summary.dropsPerHour)
     }
+
+    @Test fun exportsOnlyStructuredEvidenceForDropsAndAudio() {
+        val entries = listOf(
+            Entry(5_000, Code.BLE_DROPPED, "Gatt closed by stack, status=8, screen_on=false, relay_running=true"),
+            Entry(5_080, Code.BLE_LINK_ENDED, "Incoming frame failed: local-only details"),
+            Entry(5_120, Code.AUDIO_TRANSPORT, "route=normal, path=bluetooth, direction=downlink_sent, fallback=true"),
+            Entry(5_100, Code.AUDIO_GUIDED_RESULT, "route=REDIRECT, guided=true, result=RECEIVER_ONLY")
+        )
+        val events = ConnectionJournal.reportEvents(entries, since = 5_000)
+        assertEquals(listOf(
+            mapOf("code" to "BLE_DROPPED", "elapsed_ms" to 0L, "reason" to "stack_disconnected",
+                "source" to "stack", "status" to 8, "screen_on" to false, "relay_running" to true),
+            mapOf("code" to "BLE_LINK_ENDED", "elapsed_ms" to 80L, "reason" to "frame_failed", "source" to "sender"),
+            mapOf("code" to "AUDIO_TRANSPORT", "elapsed_ms" to 120L, "route" to "normal", "path" to "bluetooth",
+                "direction" to "downlink_sent", "fallback" to true),
+            mapOf("code" to "AUDIO_GUIDED_RESULT", "elapsed_ms" to 120L, "route" to "redirect", "guided" to true,
+                "result" to "receiver_only")
+        ), events)
+        assertEquals(1, ConnectionJournal.summarize(entries).drops)
+    }
+
+    @Test fun retainsBoundedAudioSummariesWithoutRawDetails() {
+        val detail = AudioDiagnostics.encode("attempt" to 4, "trial" to 2, "stage" to "inject",
+            "route" to "normal", "active_route" to "normal", "duration_ms" to 5_000,
+            "received_ms" to 800, "voiced_ms" to 500, "written_receiver_bytes" to 76_800L,
+            "write_error" to -6, "microphone_muted" to true)
+        val entries = (1..9).map { Entry(5_000 + it.toLong(), Code.AUDIO_EVIDENCE, detail) } +
+            Entry(5_010, Code.AUDIO_EVIDENCE, "$detail audio=private")
+        val persisted = entries.mapNotNull { ConnectionJournal.decode(ConnectionJournal.encode(it)) }
+        val reports = ConnectionJournal.reportAudioAttempts(persisted, 5_000)
+        assertEquals(8, reports.size)
+        assertEquals(2L, reports.first()["elapsed_ms"])
+        assertEquals(4, reports.last()["attempt"])
+        assertEquals(500, reports.last()["voiced_ms"])
+        assertEquals(76_800L, reports.last()["written_receiver_bytes"])
+        assertEquals(-6, reports.last()["write_error"])
+        assertEquals(true, reports.last()["microphone_muted"])
+        assertNull(AudioDiagnostics.attempt("$detail attempt=5"))
+        assertNull(AudioDiagnostics.attempt(detail.replace("voiced_ms=500", "voiced_ms=900")))
+    }
+
+    @Test fun exportsOnlyKnownComponentFields() {
+        val prefix = AudioDiagnostics.COMPONENT_PREFIX
+        val detail = "identity=shell bridge=44 telephony_tx=true call_audio_interception=false"
+        assertEquals(mapOf("identity" to "shell", "bridge" to 44, "telephony_tx" to true,
+            "call_audio_interception" to false), AudioDiagnostics.component("header\n$prefix$detail\nraw log"))
+        assertNull(AudioDiagnostics.component("$prefix$detail uid=2000"))
+        assertNull(AudioDiagnostics.component("older helper diagnostic"))
+    }
 }

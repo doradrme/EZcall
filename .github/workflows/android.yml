@@ -49,7 +49,7 @@ jobs:
         run: |
           bash ./gradlew --no-daemon \
             :app:assembleDebug :app:testDebugUnitTest :app:lintDebug \
-            :receiver:assembleDebug :receiver:testDebugUnitTest :receiver:lintDebug
+            :receiver:assembleDebug :receiver:testDebugUnitTest :receiver:lintDebug :receiver:lintPlayRelease
 
       - name: Report lint errors
         if: failure()
@@ -57,7 +57,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import xml.etree.ElementTree as ET
-          for report in Path(".").glob("*/build/reports/lint-results-debug.xml"):
+          for report in Path(".").glob("*/build/reports/lint-results-*.xml"):
               for issue in ET.parse(report).getroot().findall("issue"):
                   if issue.get("severity") in {"Fatal", "Error"}:
                       location = issue.find("location")

@@ -4,6 +4,13 @@
         <item name="android:windowBackground">@color/receiver_surface</item>
         <item name="colorSurface">@color/receiver_surface</item>
     </style>
+    <style name="ThemeOverlay.ezcall.Receiver.CallKeypad" parent="">
+        <item name="materialButtonOutlinedStyle">@style/Widget.ezcall.Receiver.CallKey</item>
+    </style>
+    <style name="Widget.ezcall.Receiver.CallKey" parent="Widget.Material3.Button.TonalButton">
+        <item name="android:textAppearance">@style/TextAppearance.ezcall.TitleLarge</item>
+        <item name="cornerRadius">20dp</item>
+    </style>
     <color name="receiver_surface">#F5F6FA</color>
     <color name="receiver_call_surface">#E9EDFC</color>
     <color name="receiver_call_end">#B3261E</color>

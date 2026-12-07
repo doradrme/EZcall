@@ -23,42 +23,50 @@ import kotlin.concurrent.thread
 
 /** Audio remains on BLE until the paired phones prove a bidirectional Wi-Fi route. */
 internal class LanAudio private constructor(
-    private val channels: List<DatagramChannel>,
-    private val selector: Selector,
-    private val targets: List<InetSocketAddress>,
+    initialOffer: LanAudioOffer?,
     private val proof: LanAudioProof,
+    private val currentBindings: (() -> List<Binding>)?,
     private val onAudio: (LanAudio, ByteArray) -> Unit,
-    private val onFallback: (LanAudio, ByteArray, Long) -> Unit
+    private val onFallback: (LanAudio, ByteArray, Long) -> Unit,
+    private val onFirstAudioSent: ((LanAudio) -> Unit)? = null,
+    private val onOfferChanged: ((LanAudio) -> Unit)? = null
 ) : Closeable {
     private data class Peer(val channel: DatagramChannel, val address: InetSocketAddress)
-    private data class Route(val peer: Peer, val expires: Long, val provedAt: Long = SystemClock.elapsedRealtime())
+    private data class Route(val peer: Peer, val path: LanAudioPath, val expires: Long, val mediaAt: Long)
     private data class Packet(val bytes: ByteArray, val expires: Long)
     private data class Binding(val address: Inet4Address?, val network: Network?)
     private data class Challenge(val first: Long, val last: Long)
 
-    private val sender = targets.isEmpty()
+    private val sender = initialOffer == null
+    private val selector = Selector.open()
+    private val channels = linkedMapOf<Binding, DatagramChannel>()
+    private var listenPort = 0
     private val pending = ArrayBlockingQueue<Packet>(5)
+    private val stability = LanAudioStability()
     @Volatile private var closed = false
     @Volatile private var route: Route? = null
+    @Volatile var offer = initialOffer ?: LanAudioOffer(0, emptyList())
+        private set
     private val challenges = LinkedHashMap<Peer, Challenge>()
     private var echo = 0L
     private var firstProbe = 0L
     private var lastProbe = 0L
-    private val localAddresses = channels.map { it.localAddress as InetSocketAddress }
+    private var sentAudio = false
+    private var reportedWifi = false
 
-    fun offer(message: JSONObject) {
-        message.put("lan_port", localAddresses.first().port)
-            .put("lan_hosts", JSONArray(localAddresses.map { it.address.hostAddress }))
+    fun updateOffer(message: JSONObject) {
+        if (sender || closed) return
+        val next = LanAudioOffer.read(message) ?: return
+        if (!offer.acceptsRefresh(next)) return
+        offer = next
+        runCatching { selector.wakeup() }
     }
 
-    fun ready(): Boolean {
-        val now = SystemClock.elapsedRealtime()
-        return !closed && route?.let { it.expires > now && now - it.provedAt >= 300 } == true
-    }
+    fun ready(): Boolean = !closed && mediaRoute(SystemClock.elapsedRealtime()) != null
 
     fun send(bytes: ByteArray, expires: Long): Boolean {
         val now = SystemClock.elapsedRealtime()
-        if (closed || expires <= now || route?.expires?.let { it > now } != true) return false
+        if (closed || expires <= now || mediaRoute(now) == null) return false
         val packet = Packet(bytes, expires)
         if (!pending.offer(packet)) {
             pending.poll()
@@ -70,26 +78,55 @@ internal class LanAudio private constructor(
 
     fun discardPending() = pending.clear()
 
+    private fun activeRoute(now: Long) = route?.takeIf {
+        it.expires > now && (sender || offer.allows(it.peer.address))
+    }
+
+    private fun mediaRoute(now: Long) = activeRoute(now)?.takeIf { now >= it.mediaAt }
+
     private fun run() {
         val buffer = ByteBuffer.allocate(Wire.AudioSeal.MAX_AUDIO + Wire.AudioSeal.OVERHEAD + 1)
+        val bindings = currentBindings
+        var nextBindingCheck = 0L
         var nextProbe = 0L
         var targetOffset = 0
+        var probeRevision = offer.revision
         try {
             while (!closed) {
                 val now = SystemClock.elapsedRealtime()
-                if (route?.let { it.expires <= now } == true) {
-                    useRoute(null)
-                    echo = 0
+                expireRoute(now)
+                if (bindings != null && now >= nextBindingCheck) {
+                    runCatching { bindings() }.getOrNull()?.let(::refreshChannels)
+                    if (sender) {
+                        val next = offer.replacingTargets(listenTargets())
+                        if (next != offer) {
+                            offer = next
+                            onOfferChanged?.invoke(this)
+                        }
+                    }
+                    nextBindingCheck = now + BINDING_CHECK_MS
                 }
-                if (!sender && now >= nextProbe) {
+                reportMediaRoute(now)
+                val destination = offer
+                if (!sender && probeRevision != destination.revision) {
+                    probeRevision = destination.revision
+                    if (activeRoute(now) == null) {
+                        firstProbe = 0L
+                        lastProbe = 0L
+                        nextProbe = 0L
+                    }
+                }
+                val targets = destination.targets
+                if (!sender && targets.isNotEmpty() && channels.isNotEmpty() && now >= nextProbe) {
                     if (firstProbe == 0L) firstProbe = now
                     lastProbe = now
-                    val peer = route?.peer
+                    val peer = activeRoute(now)?.peer
                     if (peer == null) {
                         for (i in targets.indices) {
                             val target = targets[(targetOffset + i) % targets.size]
-                            val packet = proof.packet(now, 0)
-                            channels.forEach { write(packet, Peer(it, target)) }
+                            proof.probeEach(now, channels.values) { channel, packet ->
+                                write(packet, Peer(channel, target))
+                            }
                         }
                         targetOffset = (targetOffset + 1) % targets.size
                     } else write(proof.packet(now, echo), peer)
@@ -99,9 +136,15 @@ internal class LanAudio private constructor(
                     val packet = pending.poll() ?: return@repeat
                     val at = SystemClock.elapsedRealtime()
                     if (packet.expires <= at) return@repeat
-                    val active = route?.takeIf { it.expires > at }
-                    if (active == null || !write(packet.bytes, active.peer)) {
-                        useRoute(null)
+                    val active = mediaRoute(at)
+                    if (active != null && write(packet.bytes, active.peer)) {
+                        stability.packetSent()
+                        if (!sentAudio) {
+                            sentAudio = true
+                            onFirstAudioSent?.invoke(this)
+                        }
+                    } else {
+                        if (active != null && stability.sendFailed()) clearRoute(at, "repeated UDP send failures")
                         if (!closed) onFallback(this, packet.bytes, packet.expires)
                     }
                 }
@@ -113,7 +156,14 @@ internal class LanAudio private constructor(
                     // Bound each read burst so incoming traffic cannot starve the outgoing voice queue.
                     for (i in 0 until 16) {
                         buffer.clear()
-                        val address = channel.receive(buffer) as? InetSocketAddress ?: break
+                        val address = try {
+                            channel.receive(buffer) as? InetSocketAddress ?: break
+                        } catch (error: IOException) {
+                            if (bindings == null) throw error
+                            channels.values.remove(channel)
+                            closeChannel(channel)
+                            break
+                        }
                         if (buffer.position() == buffer.capacity()) continue
                         receive(buffer.array().copyOf(buffer.position()), Peer(channel, address))
                     }
@@ -122,38 +172,68 @@ internal class LanAudio private constructor(
         } catch (_: IOException) {
             // A lost Wi-Fi socket leaves the BLE media path available.
         } finally {
-            useRoute(null)
+            clearRoute(SystemClock.elapsedRealtime(), "Wi-Fi worker stopped")
             if (!closed) {
                 while (true) {
                     val packet = pending.poll() ?: break
                     onFallback(this, packet.bytes, packet.expires)
                 }
             }
-            channels.forEach { runCatching { it.close() } }
+            channels.values.forEach { runCatching { it.close() } }
             runCatching { selector.close() }
         }
     }
 
+    private fun refreshChannels(bindings: List<Binding>) {
+        // The socket can change while the call's proof and its sequence counters stay live.
+        val iterator = channels.iterator()
+        while (iterator.hasNext()) {
+            val (binding, channel) = iterator.next()
+            if (binding in bindings) continue
+            iterator.remove()
+            closeChannel(channel)
+        }
+        for (binding in bindings) {
+            if (channels.size == MAX_HOSTS) break
+            if (binding in channels || sender && channels.keys.any { it.address == binding.address }) continue
+            val channel = openChannel(selector, binding, listenPort)
+                ?: (if (sender && channels.isEmpty() && listenPort != 0) openChannel(selector, binding, 0) else null)
+                ?: continue
+            channels[binding] = channel
+            if (sender) listenPort = (channel.localAddress as InetSocketAddress).port
+        }
+    }
+
+    private fun listenTargets() = channels.values.map { it.localAddress as InetSocketAddress }
+        .sortedBy { it.address.hostAddress }
+
+    private fun closeChannel(channel: DatagramChannel) {
+        if (route?.peer?.channel === channel) clearRoute(SystemClock.elapsedRealtime(), "local Wi-Fi socket closed")
+        challenges.keys.removeAll { it.channel === channel }
+        runCatching { channel.close() }
+    }
+
     private fun receive(bytes: ByteArray, peer: Peer) {
-        if (closed || !localAddress(peer.address.address) || (!sender && peer.address !in targets)) return
+        if (closed || !localAddress(peer.address.address) || (!sender && !offer.allows(peer.address))) return
         val now = SystemClock.elapsedRealtime()
+        expireRoute(now)
         if (bytes.firstOrNull() == LanAudioProof.TYPE) {
-            if (route?.let { it.expires > now && it.peer != peer } == true) return
+            if (activeRoute(now)?.let { it.peer != peer } == true) return
             val ping = proof.read(bytes) ?: return
             if (sender) {
                 val previous = challenges.remove(peer)?.takeIf { LanAudioProof.fresh(it.last, now) }
                 if (previous != null && ping.echo in previous.first..previous.last && LanAudioProof.fresh(ping.echo, now)) {
-                    useRoute(Route(peer, ping.echo + LanAudioProof.TIMEOUT_MS))
+                    confirmRoute(peer, now, ping.echo + LanAudioProof.TIMEOUT_MS)
                 }
                 if (challenges.size == MAX_HOSTS) challenges.remove(challenges.keys.first())
                 challenges[peer] = Challenge(previous?.first ?: now, now)
                 write(proof.packet(now, ping.time), peer)
             } else if (ping.echo in firstProbe..lastProbe && LanAudioProof.fresh(ping.echo, now)) {
                 echo = ping.time
-                useRoute(Route(peer, ping.echo + LanAudioProof.TIMEOUT_MS))
+                confirmRoute(peer, now, ping.echo + LanAudioProof.TIMEOUT_MS)
             }
         } else if (bytes.firstOrNull() == 5.toByte() && bytes.size > Wire.AudioSeal.OVERHEAD &&
-            (route?.let { it.peer == peer && it.expires > now } == true ||
+            (activeRoute(now)?.peer == peer ||
                 sender && challenges[peer]?.let { LanAudioProof.fresh(it.last, now) } == true)) {
             onAudio(this, bytes)
         }
@@ -165,12 +245,38 @@ internal class LanAudio private constructor(
         false
     }
 
-    private fun useRoute(next: Route?) {
-        if (!closed && (route == null) != (next == null)) {
-            Log.i("EzcallLanAudio", if (next == null) "Call audio using Bluetooth" else "Call audio using direct Wi-Fi")
+    private fun confirmRoute(peer: Peer, now: Long, expires: Long) {
+        val current = route?.takeIf { it.peer == peer }
+        if (current != null) {
+            route = current.copy(expires = expires)
+        } else {
+            val local = (peer.channel.localAddress as InetSocketAddress).address
+            val path = LanAudioPath(local, peer.address.address)
+            route = Route(peer, path, expires, stability.mediaAt(now, path))
         }
-        val previous = route
-        route = if (next != null && previous?.peer == next.peer) next.copy(provedAt = previous.provedAt) else next
+    }
+
+    private fun expireRoute(now: Long) {
+        val current = route ?: return
+        if (now >= current.expires) clearRoute(now, "round trip expired")
+        else if (!sender && !offer.allows(current.peer.address)) clearRoute(now, "sender endpoint changed")
+    }
+
+    private fun clearRoute(now: Long, reason: String) {
+        val previous = route ?: return
+        route = null
+        echo = 0
+        val heldForCall = stability.routeLost(now, previous.mediaAt, previous.path)
+        reportMediaRoute(now, if (heldForCall) "$reason, Wi-Fi path unstable" else reason)
+    }
+
+    private fun reportMediaRoute(now: Long, reason: String? = null) {
+        val usingWifi = mediaRoute(now) != null
+        if (!closed && usingWifi != reportedWifi) {
+            val transport = if (usingWifi) "direct Wi-Fi" else "Bluetooth"
+            Log.i("EzcallLanAudio", "Call audio using $transport" + if (reason != null) " ($reason)" else "")
+        }
+        reportedWifi = usingWifi
     }
 
     override fun close() {
@@ -180,11 +286,43 @@ internal class LanAudio private constructor(
         runCatching { selector.wakeup() }
     }
 
+    private fun start(bindings: List<Binding> = emptyList()): LanAudio {
+        try {
+            if (sender) {
+                refreshChannels(bindings)
+                if (channels.isEmpty() && onOfferChanged == null) throw IOException("No Wi-Fi socket could be opened")
+                offer = LanAudioOffer(if (onOfferChanged == null) 0 else 1, listenTargets())
+            }
+            thread(name = "ezcall-wifi-audio", isDaemon = true) { run() }
+            return this
+        } catch (error: Exception) {
+            channels.values.forEach { runCatching { it.close() } }
+            selector.close()
+            throw error
+        }
+    }
+
     companion object {
-        private const val MAX_HOSTS = 4
+        const val REFRESH_CAPABILITY = "lan_audio_refresh"
+        const val REFRESH_MESSAGE = "audio_lan"
+        internal const val MAX_HOSTS = 4
+        private const val BINDING_CHECK_MS = 1_000L
 
         fun listen(context: Context, key: ByteArray, onAudio: (LanAudio, ByteArray) -> Unit,
-                   onFallback: (LanAudio, ByteArray, Long) -> Unit): LanAudio? = runCatching {
+                   onFallback: (LanAudio, ByteArray, Long) -> Unit,
+                   onFirstAudioSent: (LanAudio) -> Unit,
+                   onOfferChanged: ((LanAudio) -> Unit)? = null): LanAudio? = runCatching {
+            val bindings = if (onOfferChanged == null) localBindings(context)
+                else runCatching { localBindings(context) }.getOrDefault(emptyList())
+            val refresh = onOfferChanged?.let { { localBindings(context) } }
+            LanAudio(null, LanAudioProof(key, sender = true), refresh, onAudio, onFallback,
+                onFirstAudioSent, onOfferChanged).start(bindings)
+        }.getOrNull()
+
+        fun wifiAddresses(context: Context): List<Inet4Address> =
+            localBindings(context).mapNotNull { it.address }.distinct()
+
+        private fun localBindings(context: Context): List<Binding> {
             val manager = context.getSystemService(ConnectivityManager::class.java)
             val wifi = manager.wifiBindings()
             // The hotspot interface is owned by tethering, outside ConnectivityManager's Wi-Fi client networks.
@@ -194,53 +332,31 @@ internal class LanAudio private constructor(
                 .filterIsInstance<Inet4Address>().filter(::localAddress).map { Binding(it, null) }.toList()
             // Tethering can expose the same IP as a managed Wi-Fi Network. Keep the address-only
             // option in case Android refuses to attach an app socket to that Network.
-            val bindings = (wifi + hotspot).distinct()
-            if (bindings.isEmpty()) return null
-            open(emptyList(), bindings, key, onAudio, onFallback)
-        }.getOrNull()
+            return (wifi + hotspot).distinct()
+        }
 
         fun connect(context: Context, message: JSONObject, key: ByteArray, onAudio: (LanAudio, ByteArray) -> Unit,
                     onFallback: (LanAudio, ByteArray, Long) -> Unit): LanAudio? = runCatching {
-            val port = message.optInt("lan_port")
-            val hosts = message.optJSONArray("lan_hosts") ?: return null
-            if (port !in 1024..65535 || hosts.length() !in 1..MAX_HOSTS) return null
+            val offer = LanAudioOffer.read(message) ?: return null
             val manager = context.getSystemService(ConnectivityManager::class.java)
-            val wifi = manager.wifiBindings().distinct()
-            if (wifi.isEmpty()) return null
-            val targets = (0 until hosts.length()).mapNotNull { parseAddress(hosts.optString(it)) }
-                .distinct().map { InetSocketAddress(it, port) }
-            if (targets.isEmpty()) return null
-            open(targets, wifi, key, onAudio, onFallback)
+            LanAudio(offer, LanAudioProof(key, sender = false), { manager.wifiBindings() }, onAudio, onFallback).start()
         }.getOrNull()
 
-        private fun open(targets: List<InetSocketAddress>, bindings: List<Binding>, key: ByteArray,
-                         onAudio: (LanAudio, ByteArray) -> Unit, onFallback: (LanAudio, ByteArray, Long) -> Unit): LanAudio {
-            val selector = Selector.open()
-            val channels = mutableListOf<DatagramChannel>()
-            var port = 0
-            try {
-                for (binding in bindings) {
-                    if (channels.size == MAX_HOSTS) break
-                    if (targets.isEmpty() && channels.any { (it.localAddress as InetSocketAddress).address == binding.address }) continue
-                    val channel = DatagramChannel.open()
-                    try {
-                        binding.network?.bindSocket(channel.socket())
-                        channel.bind(InetSocketAddress(binding.address, if (targets.isEmpty()) port else 0))
-                        channel.configureBlocking(false)
-                        channel.register(selector, SelectionKey.OP_READ)
-                        port = (channel.localAddress as InetSocketAddress).port
-                        channels.add(channel)
-                    } catch (_: Exception) {
-                        channel.close()
-                    }
-                }
-                if (channels.isEmpty()) throw IOException("No Wi-Fi socket could be opened")
-                return LanAudio(channels, selector, targets, LanAudioProof(key, targets.isEmpty()),
-                    onAudio, onFallback).also { thread(name = "ezcall-wifi-audio", isDaemon = true) { it.run() } }
-            } catch (error: Exception) {
-                channels.forEach { runCatching { it.close() } }
-                selector.close()
-                throw error
+        private fun openChannel(selector: Selector, binding: Binding, port: Int): DatagramChannel? {
+            val channel = try {
+                DatagramChannel.open()
+            } catch (_: IOException) {
+                return null
+            }
+            return try {
+                binding.network?.bindSocket(channel.socket())
+                channel.bind(InetSocketAddress(binding.address, port))
+                channel.configureBlocking(false)
+                channel.register(selector, SelectionKey.OP_READ)
+                channel
+            } catch (_: Exception) {
+                runCatching { channel.close() }
+                null
             }
         }
 
@@ -273,6 +389,74 @@ internal class LanAudio private constructor(
     }
 }
 
+internal data class LanAudioPath(val local: InetAddress, val remote: InetAddress)
+
+/** Egress waits for a stable proof after fallback. Incoming media can still use a proved path. */
+internal class LanAudioStability {
+    private val shortLosses = linkedMapOf<LanAudioPath, Int>()
+    private var recovering = false
+    private var failedWrites = 0
+
+    fun mediaAt(now: Long, path: LanAudioPath): Long = when (shortLosses[path]) {
+        null -> now + if (recovering) 1_200 else 300
+        1 -> now + 2_400
+        else -> Long.MAX_VALUE
+    }
+
+    fun packetSent() {
+        failedWrites = 0
+    }
+
+    fun sendFailed() = ++failedWrites >= 3
+
+    fun routeLost(now: Long, mediaAt: Long, path: LanAudioPath): Boolean {
+        failedWrites = 0
+        if (now < mediaAt) return false
+        recovering = true
+        if (now - mediaAt >= 15_000) {
+            shortLosses.remove(path)
+            return false
+        }
+        // A new socket port can be a retry on the same failing pair of IP addresses.
+        val losses = (shortLosses[path] ?: 0) + 1
+        if (path !in shortLosses && shortLosses.size == 16) shortLosses.remove(shortLosses.keys.first())
+        shortLosses[path] = losses
+        return losses >= 2
+    }
+}
+
+internal data class LanAudioOffer(val revision: Int, val targets: List<InetSocketAddress>) {
+    fun allows(address: InetSocketAddress) = address in targets
+
+    fun acceptsRefresh(next: LanAudioOffer) = revision > 0 && next.revision > revision
+
+    fun replacingTargets(next: List<InetSocketAddress>) =
+        if (targets == next) this else LanAudioOffer(revision + 1, next)
+
+    fun write(message: JSONObject): JSONObject = message.apply {
+        if (revision > 0) put("lan_revision", revision)
+        if (targets.isNotEmpty()) put("lan_port", targets.first().port)
+        put("lan_hosts", JSONArray(targets.map { it.address.hostAddress }))
+    }
+
+    companion object {
+        fun read(message: JSONObject): LanAudioOffer? {
+            val revision = if (message.has("lan_revision")) {
+                (message.opt("lan_revision") as? Int)?.takeIf { it > 0 } ?: return null
+            } else 0
+            val hosts = message.optJSONArray("lan_hosts") ?: return null
+            if (hosts.length() == 0) {
+                return if (revision > 0 && !message.has("lan_port")) LanAudioOffer(revision, emptyList()) else null
+            }
+            val port = message.optInt("lan_port")
+            if (port !in 1024..65535 || hosts.length() > LanAudio.MAX_HOSTS) return null
+            val targets = (0 until hosts.length()).mapNotNull { LanAudio.parseAddress(hosts.optString(it)) }
+                .distinct().map { InetSocketAddress(it, port) }
+            return targets.takeIf { it.isNotEmpty() }?.let { LanAudioOffer(revision, it) }
+        }
+    }
+}
+
 internal class LanAudioProof(key: ByteArray, sender: Boolean) {
     data class Ping(val time: Long, val echo: Long)
 
@@ -281,6 +465,10 @@ internal class LanAudioProof(key: ByteArray, sender: Boolean) {
 
     fun packet(time: Long, echo: Long): ByteArray =
         byteArrayOf(TYPE) + seal.seal(ByteBuffer.allocate(16).putLong(time).putLong(echo).array())
+
+    fun <T> probeEach(time: Long, candidates: Iterable<T>, send: (T, ByteArray) -> Unit) {
+        candidates.forEach { send(it, packet(time, 0)) }
+    }
 
     fun read(bytes: ByteArray): Ping? {
         if (bytes.size != 1 + Wire.AudioSeal.OVERHEAD + 16 || bytes[0] != TYPE) return null

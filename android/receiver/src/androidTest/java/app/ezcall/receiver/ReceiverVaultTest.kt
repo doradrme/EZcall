@@ -3,6 +3,7 @@ package app.ezcall.receiver
 import android.content.ContextWrapper
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -10,6 +11,47 @@ import java.io.File
 import java.util.UUID
 
 class ReceiverVaultTest {
+    @Test fun legacyDeviceFavoritesSurviveUnpairAndCanBeChangedIndependently() {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val suffix = UUID.randomUUID().toString()
+        val directory = target.noBackupFilesDir.resolve(suffix).apply { mkdir() }
+        val context = object : ContextWrapper(target) {
+            override fun getNoBackupFilesDir(): File = directory
+            override fun getSharedPreferences(name: String, mode: Int) = super.getSharedPreferences("$name-$suffix", mode)
+        }
+        val vault = ReceiverVault(context)
+        val store = DeviceContactsStore(context)
+        val local = ReceivedContact("device:local", "Local name", listOf("1234567"))
+        val sender = ReceivedContact("1", "Old sender", listOf("7654321"))
+        try {
+            directory.resolve("device-contacts.json").writeText(
+                """[{"id":"device:local","name":"Local name","numbers":["1234567"]}]"""
+            )
+            vault.save(ReceiverData(contacts = listOf(sender), favoriteContacts = setOf(local.id, sender.id)))
+            assertTrue(vault.load().let { it.isFavorite(it.deviceContacts.single()) })
+
+            store.setFavorite(local.id, false)
+            assertFalse(ReceiverVault(context).load().let { it.isFavorite(it.deviceContacts.single()) })
+
+            // Forget can be the first operation on an upgraded vault.
+            directory.resolve("device-contacts.json").writeText(
+                """[{"id":"device:local","name":"Local name","numbers":["1234567"]}]"""
+            )
+            vault.clear()
+            val afterForget = ReceiverVault(context).load()
+            assertTrue(afterForget.isFavorite(afterForget.deviceContacts.single()))
+            assertFalse(afterForget.isFavorite(sender))
+            val renamed = store.importContacts(listOf(local.copy(name = "Renamed"))).single()
+            assertEquals("Renamed", renamed.name)
+            assertEquals(true, renamed.deviceFavorite)
+        } finally {
+            vault.clear()
+            directory.resolve("device-contacts.json").delete()
+            directory.delete()
+            target.deleteSharedPreferences("receiver-requests-$suffix")
+        }
+    }
+
     @Test fun pendingStatusAndLiveCallsSurviveReopeningAndAreClearedOnUnpair() {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val suffix = UUID.randomUUID().toString()

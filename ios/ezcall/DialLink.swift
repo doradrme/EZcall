@@ -24,7 +24,9 @@ struct RelaySIMRoutes: Decodable {
     }
 
     var canUseCallDefault: Bool {
-        !(call_selection_required ?? (defaultLine(calls: true) == nil && available(calls: true).count > 1))
+        if let call_selection_required { return !call_selection_required }
+        // Legacy Sender can silently choose its only mapped account on a dual-SIM phone.
+        return defaultLine(calls: true) != nil || lines.count < 2 || available(calls: true).isEmpty
     }
 
     func requiresCallChoice(alwaysAsk: Bool) -> Bool {

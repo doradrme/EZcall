@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- These new strings have English and Persian resources. Other locales use the English fallback. -->
-<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+<resources>
     <string name="sms_options">Message options</string>
     <string name="sms_filter_active">Filter messages</string>
     <string name="sms_manage_selected">Manage selection</string>

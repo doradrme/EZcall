@@ -20,6 +20,31 @@ class PairingQrTest {
         assertNull(decodeCameraQr(ByteBuffer.allocate(3), 2, 2, 4))
     }
 
+    @Test fun keepsOnlyTheSelectedCodeUntilThePreviousServiceStops() {
+        val pairing = Pairing()
+        val previous = ByteArray(32) { 1 }
+        val selected = ByteArray(32) { 2 }
+        pairing.replace(previous)
+        pairing.replace(selected)
+
+        assertArrayEquals(ByteArray(32), previous)
+        assertNull(pairing.take(serviceRunning = true))
+        assertArrayEquals(ByteArray(32) { 2 }, pairing.take(serviceRunning = false))
+        assertNull(pairing.take(serviceRunning = false))
+    }
+
+    @Test fun cancellationClearsTheCodeWaitingForThePreviousService() {
+        val pairing = Pairing()
+        val selected = ByteArray(32) { 1 }
+        pairing.replace(selected)
+        assertNull(pairing.take(serviceRunning = true))
+
+        pairing.clear()
+
+        assertArrayEquals(ByteArray(32), selected)
+        assertNull(pairing.take(serviceRunning = false))
+    }
+
     private fun scanFrame(text: String): ByteArray? {
         val side = 240
         val stride = 256

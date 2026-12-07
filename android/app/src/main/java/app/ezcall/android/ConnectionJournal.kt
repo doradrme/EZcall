@@ -13,8 +13,9 @@ internal object ConnectionJournal {
     enum class Code {
         RELAY_START, RELAY_STOP, RELAY_UNCLEAN_RESTART, BLUETOOTH_OFF,
         BLE_ADVERTISE_FAILED, BLE_UNSUPPORTED, BLE_SERVER_RESTART,
-        BLE_CONNECTED, BLE_AUTHENTICATED, BLE_HANDSHAKE_TIMEOUT, BLE_DROPPED,
-        AUDIO_COMPONENT, AUDIO_OFFERED, AUDIO_ACTIVE, AUDIO_FAILED, AUDIO_ROUTE_SWITCH, AUDIO_ENDED, UPLINK_CHECK
+        BLE_CONNECTED, BLE_AUTHENTICATED, BLE_HANDSHAKE_TIMEOUT, BLE_DROPPED, BLE_LINK_ENDED,
+        AUDIO_COMPONENT, AUDIO_OFFERED, AUDIO_ACTIVE, AUDIO_FAILED, AUDIO_ROUTE_SWITCH, AUDIO_ENDED, UPLINK_CHECK,
+        AUDIO_ATTEMPT, AUDIO_TRANSPORT, AUDIO_GUIDED_RESULT, AUDIO_INPUT, AUDIO_EVIDENCE
     }
 
     data class Entry(val at: Long, val code: Code, val detail: String = "")
@@ -37,9 +38,13 @@ internal object ConnectionJournal {
     private val writer = Executors.newSingleThreadExecutor { Thread(it, "ezcall-journal").apply { isDaemon = true } }
     private val lock = Any()
 
-    fun clean(detail: String) = detail.filter { it.isLetterOrDigit() || it in " =,._:/()-" }.trim().take(96)
+    fun clean(detail: String, limit: Int = 96) =
+        detail.filter { it.isLetterOrDigit() || it in " =,._:/()-" }.trim().take(limit)
 
-    fun encode(entry: Entry) = "${entry.at}\t${entry.code.name}\t${clean(entry.detail)}"
+    fun encode(entry: Entry): String {
+        val limit = if (entry.code == Code.AUDIO_EVIDENCE) AudioDiagnostics.MAX_DETAIL else 96
+        return "${entry.at}\t${entry.code.name}\t${clean(entry.detail, limit)}"
+    }
 
     fun decode(line: String): Entry? {
         val parts = line.split('\t', limit = 3)
@@ -68,6 +73,94 @@ internal object ConnectionJournal {
     fun entries(context: Context): List<Entry> = synchronized(lock) {
         runCatching { file(context).takeIf { it.exists() }?.readLines() }.getOrNull().orEmpty()
             .takeLast(LIMIT).mapNotNull(::decode)
+    }
+
+    fun reportEvents(entries: List<Entry>, since: Long?): List<Map<String, Any>> {
+        val recent = entries.takeLast(40)
+        val start = since ?: return emptyList()
+        var elapsed = 0L
+        return recent.map { entry ->
+            elapsed = (entry.at - start).coerceAtLeast(elapsed)
+            val fields = mutableMapOf<String, Any>("code" to entry.code.name, "elapsed_ms" to elapsed)
+            val values = entry.detail.split(", ").mapNotNull { part ->
+                val key = part.substringBefore('=', "")
+                if (key.isEmpty()) null else key to part.substringAfter('=')
+            }.toMap()
+            fun choice(field: String, allowed: Set<String>, vararg keys: String) {
+                keys.firstNotNullOfOrNull { values[it]?.lowercase()?.takeIf(allowed::contains) }
+                    ?.let { fields[field] = it }
+            }
+            fun flag(field: String, key: String = field) {
+                values[key]?.toBooleanStrictOrNull()?.let { fields[field] = it }
+            }
+            when (entry.code) {
+                Code.BLE_DROPPED, Code.BLE_LINK_ENDED -> {
+                    val reason = dropReason(entry.detail)
+                    fields["reason"] = reason
+                    fields["source"] = when (reason) {
+                        "stack_disconnected", "acl_disconnected" -> "stack"
+                        "peer_unsubscribed" -> "peer"
+                        "unknown" -> "unknown"
+                        else -> "sender"
+                    }
+                    values["status"]?.toIntOrNull()?.takeIf { it in 0..65_535 }?.let { fields["status"] = it }
+                    flag("screen_on")
+                    flag("relay_running")
+                }
+                Code.BLE_ADVERTISE_FAILED, Code.BLE_UNSUPPORTED -> {
+                    entry.detail.substringAfter("error=", "").toIntOrNull()?.takeIf { it in 0..65_535 }
+                        ?.let { fields["status"] = it }
+                }
+                else -> Unit
+            }
+            if (entry.code in audioCodes) {
+                choice("route", setOf("normal", "redirect"), "route", "mode", "to")
+                choice("path", setOf("wifi", "bluetooth"), "path")
+                choice("direction", setOf("uplink_received", "downlink_sent"), "direction")
+                choice("result", setOf("both", "receiver_only", "third_phone_only", "neither", "unavailable", "reached", "unknown"), "result")
+                flag("guided")
+                flag("route_failed", "routeFailed")
+                flag("fallback")
+                for (number in listOf("attempt", "trial", "packets_received", "expired_before_helper")) {
+                    val min = if (number == "attempt" || number == "trial") 1 else 0
+                    values[number]?.toIntOrNull()?.takeIf { it >= min }?.let { fields[number] = it }
+                }
+            }
+            fields
+        }
+    }
+
+    fun reportAudioAttempts(entries: List<Entry>, since: Long?): List<Map<String, Any>> {
+        val start = since ?: return emptyList()
+        var elapsed = 0L
+        return entries.filter { it.code == Code.AUDIO_EVIDENCE }
+            .mapNotNull { entry -> AudioDiagnostics.attempt(entry.detail)?.let { entry.at to it } }
+            .takeLast(AudioDiagnostics.RECENT_ATTEMPTS)
+            .map { (at, evidence) ->
+                elapsed = (at - start).coerceAtLeast(elapsed)
+                evidence + ("elapsed_ms" to elapsed)
+            }
+    }
+
+    val audioCodes = setOf(Code.AUDIO_ATTEMPT, Code.AUDIO_OFFERED, Code.AUDIO_ACTIVE, Code.AUDIO_FAILED,
+        Code.AUDIO_ROUTE_SWITCH, Code.AUDIO_ENDED, Code.AUDIO_TRANSPORT, Code.AUDIO_GUIDED_RESULT, Code.AUDIO_INPUT,
+        Code.UPLINK_CHECK)
+    val audioCodeNames = audioCodes.map { it.name }.toSet()
+
+    private fun dropReason(detail: String) = when {
+        detail.startsWith("Gatt closed by stack") -> "stack_disconnected"
+        detail.startsWith("Bluetooth link lost") -> "acl_disconnected"
+        detail.startsWith("Peer unsubscribed") -> "peer_unsubscribed"
+        detail.startsWith("Receiver disconnected") -> "receiver_disconnected"
+        detail.startsWith("Handshake timed out") -> "handshake_timeout"
+        detail.startsWith("Gatt subscription") -> "gatt_subscription"
+        detail.startsWith("Gatt write") -> "gatt_write"
+        detail.startsWith("Gatt indication timed out") -> "gatt_indication_timeout"
+        detail.startsWith("Gatt audio notification timed out") -> "gatt_audio_timeout"
+        detail.startsWith("Gatt indication") -> "gatt_indication"
+        detail.startsWith("Incoming frame failed") || detail.startsWith("Outgoing frame failed") -> "frame_failed"
+        detail.startsWith("Sharing changed") -> "sharing_changed"
+        else -> "unknown"
     }
 
     /** Marks a relay run. A run that never reached [relayStopped] ended without Android stopping the service. */

@@ -1,5 +1,6 @@
 package app.ezcall.receiver
 
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -22,6 +23,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.R as M
 import com.google.android.material.appbar.MaterialToolbar
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
 import app.ezcall.android.ModalSheetBuilder
@@ -39,12 +41,14 @@ internal class PhoneToolsActivity : AppCompatActivity() {
     private lateinit var content: LinearLayout
     private var rendered: List<Any?>? = null
     private var keypadEntryHandled = false
+    private var keypadRequiresSelection = false
     private val keypadEntry get() = intent.getStringExtra(KEYPAD_CODE)
     private val busy get() = state.phoneToolsPending || state.networkPending
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         keypadEntryHandled = savedInstanceState?.getBoolean("keypadEntryHandled") == true
+        keypadRequiresSelection = savedInstanceState?.getBoolean("keypadRequiresSelection") == true
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val root = column().apply { setBackgroundColor(tone(M.attr.colorSurface)) }
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
@@ -73,6 +77,7 @@ internal class PhoneToolsActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("keypadEntryHandled", keypadEntryHandled)
+        outState.putBoolean("keypadRequiresSelection", keypadRequiresSelection)
         super.onSaveInstanceState(outState)
     }
 
@@ -111,7 +116,17 @@ internal class PhoneToolsActivity : AppCompatActivity() {
         if (state.phoneToolsPending) {
             if (connection != R.string.ez_tools_working) feedback()
         } else state.phoneToolOutcome?.let { feedback(it) }
-        if (!state.connected) return
+        if (!state.connected) {
+            content.addView(MaterialButton(this).apply {
+                setText(R.string.r_reconnect_now)
+                minimumHeight = dp(48)
+                setOnClickListener {
+                    startActivity(Intent(context, ReceiverActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+            return
+        }
         if (status == null) {
             if (keypadEntry == null) showWifiSection()
             return
@@ -126,8 +141,22 @@ internal class PhoneToolsActivity : AppCompatActivity() {
             group { handset(status) }
             showWifiSection()
         }
-        if (status.optBoolean("phone_allowed")) group(top = 12) { carrierSection(status, lines) }
-        else if (keypadEntry != null) group(top = 12) { note(R.drawable.ic_call, R.string.ez_tools_phone_opt_in) }
+        if (!status.optBoolean("phone_allowed")) {
+            if (keypadEntry != null) group(top = 12) { note(R.drawable.ic_call, R.string.ez_tools_phone_opt_in) }
+            return
+        }
+        val ussdLines = lines.filter { it.optBoolean("ussd") }
+        val preferred = intent.getIntExtra(KEYPAD_SIM, -1)
+        val preferredLine = ussdLines.firstOrNull { it.optInt("id") == preferred }
+        if (!keypadEntryHandled && preferredLine == null && intent.getBooleanExtra(KEYPAD_SIM_EXPLICIT, false)) {
+            keypadRequiresSelection = true
+        }
+        group(top = 12) { carrierSection(status, ussdLines) }
+        val typed = keypadEntry?.let { normalizedCode(it, reply = false) }
+        if (!keypadEntryHandled && !keypadRequiresSelection && !busy && typed != null && state.carrierSession == null) {
+            val line = preferredLine ?: ussdLines.singleOrNull()
+            if (line != null) sendCode(line, typed, line.optBoolean("menu"))
+        }
     }
 
     private fun showWifiSection() {
@@ -235,16 +264,9 @@ internal class PhoneToolsActivity : AppCompatActivity() {
         } } else null)
     }
 
-    private fun LinearLayout.carrierSection(status: JSONObject, lines: List<JSONObject>) {
-        val ussdLines = lines.filter { it.optBoolean("ussd") }
-        val typed = keypadEntry?.let { normalizedCode(it, reply = false) }
-        if (!keypadEntryHandled && !busy && typed != null && state.carrierSession == null) {
-            val preferred = intent.getIntExtra(KEYPAD_SIM, -1)
-            val line = ussdLines.firstOrNull { it.optInt("id") == preferred } ?: ussdLines.singleOrNull()
-            if (line != null) {
-                keypadEntryHandled = true
-                content.post { if (!isFinishing && !busy && state.connected) sendCode(line, typed, line.optBoolean("menu")) }
-            }
+    private fun LinearLayout.carrierSection(status: JSONObject, ussdLines: List<JSONObject>) {
+        if (keypadRequiresSelection && !keypadEntryHandled) {
+            note(R.drawable.tools_sim, R.string.ez_sim_unavailable)
         }
         if (ussdLines.isEmpty()) note(R.drawable.tools_code, if (status.optBoolean("ussd_permission"))
             R.string.ez_tools_no_sims else R.string.ez_tools_permission)
@@ -279,7 +301,10 @@ internal class PhoneToolsActivity : AppCompatActivity() {
     }
 
     private fun sendCode(line: JSONObject, code: String, interactive: Boolean) {
-        command("ussd_send", JSONObject().put("sim", line.optInt("id"))
+        val service = ReceiverService.current ?: return
+        if (busy || !state.connected) return
+        keypadEntryHandled = true
+        service.usePhoneTool("ussd_send", JSONObject().put("sim", line.optInt("id"))
             .put("text", code).put("interactive", interactive))
     }
 
@@ -672,6 +697,7 @@ internal class PhoneToolsActivity : AppCompatActivity() {
     companion object {
         const val KEYPAD_CODE = "carrier_code"
         const val KEYPAD_SIM = "carrier_sim"
+        const val KEYPAD_SIM_EXPLICIT = "carrier_sim_explicit"
         private val code = Regex("[*#][0-9*#]{1,30}#")
         private val replyCode = Regex("[0-9*#]{1,32}")
 

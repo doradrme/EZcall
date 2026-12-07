@@ -76,6 +76,7 @@ internal class CallAudio(private val context: Context, private val events: Event
         val capturedHalves = LanPcm.Pair()
         val receivedHalves = LanPcm.Pair()
         val decodedUplink = AudioBridge.UplinkFrames()
+        val receivedUplink = AtomicInteger()
         val expiredUplink = AtomicInteger()
         var encoder: Opus.Encoder? = null
         var decoder: Opus.Decoder? = null
@@ -142,18 +143,20 @@ internal class CallAudio(private val context: Context, private val events: Event
         }
     }
 
-    fun receive(packet: ByteArray, receivedAt: Long = SystemClock.elapsedRealtime(), wifi: Boolean = false) {
-        val current = stream ?: return
-        val readiness = current.activeReadiness.takeIf { it > 0 && current.decoder != null } ?: return
-        if (current.uplinkExpired(receivedAt)) return
+    fun receive(packet: ByteArray, receivedAt: Long = SystemClock.elapsedRealtime(), wifi: Boolean = false): Boolean {
+        val current = stream ?: return false
+        val readiness = current.activeReadiness.takeIf { it > 0 && current.decoder != null } ?: return false
+        if (current.uplinkExpired(receivedAt)) return false
         val raw = wifi && current.lanPcm
-        if (raw && packet.size != LanPcm.PACKET_BYTES) return
+        if (raw && packet.size != LanPcm.PACKET_BYTES) return false
         synchronized(current.seal) {
-            val payload = current.seal.open(packet) ?: return
+            val payload = current.seal.open(packet) ?: return false
+            current.receivedUplink.incrementAndGet()
             val number = Wire.AudioSeal.sequence(packet)
             current.uplink.record(number)
             decoding.execute { decode(current, readiness, payload, receivedAt, number, raw) }
         }
+        return true
     }
 
     fun close() {
@@ -181,6 +184,15 @@ internal class CallAudio(private val context: Context, private val events: Event
             while (true) {
                 val (type, frame) = AudioBridge.read(current.input)
                 val (attempt, payload) = AudioBridge.untag(frame) ?: continue
+                if (type == AudioBridge.AUDIO_EVIDENCE) {
+                    if (link === current && payload.size <= AudioDiagnostics.MAX_DETAIL) {
+                        val detail = String(payload, Charsets.UTF_8)
+                        if (AudioDiagnostics.attempt(detail)?.get("attempt") == attempt) {
+                            ConnectionJournal.record(context, ConnectionJournal.Code.AUDIO_EVIDENCE, detail)
+                        }
+                    }
+                    continue
+                }
                 val audio = stream?.takeIf { it.attempt == attempt && link === current } ?: continue
                 when (type) {
                     AudioBridge.STARTED -> post { if (stream === audio) started(audio, payload) }
@@ -301,6 +313,8 @@ internal class CallAudio(private val context: Context, private val events: Event
             current.encoder = null
             current.decoder = null
         }
+        ConnectionJournal.record(context, ConnectionJournal.Code.AUDIO_INPUT,
+            "attempt=${current.attempt}, packets_received=${current.receivedUplink.get()}, expired_before_helper=${current.expiredUplink.get()}")
         events.onAudioStopped(current.attempt, reason, routeFailed,
             "Call uplink RX: ${current.uplink.report(20)}, expired before helper=${current.expiredUplink.get()}")
     }
@@ -433,7 +447,8 @@ internal class CallAudio(private val context: Context, private val events: Event
                 if (!interactive) open(context)?.let { return it }
                 throw ComponentNotReady()
             }
-            reuseOrStop(context, method, restart = interactive && method == Method.SHIZUKU)?.let { return it }
+            reuseOrStop(context, method, restart = interactive && method == Method.SHIZUKU,
+                connectPort = connectPort)?.let { return it }
             val port = credentials(context).first
             val token = ByteArray(32).also(SecureRandom()::nextBytes)
             val apk = context.applicationInfo.sourceDir
@@ -455,8 +470,17 @@ internal class CallAudio(private val context: Context, private val events: Event
             throw ComponentNotReady()
         }
 
-        private fun reuseOrStop(context: Context, requested: Method, restart: Boolean = false): Link? {
+        private fun reuseOrStop(context: Context, requested: Method, restart: Boolean = false,
+                                connectPort: Int? = null): Link? {
             val current = open(context) ?: return null
+            if (connectPort != null) {
+                try {
+                    LocalAdb.verifyPort(context, connectPort)
+                } catch (error: Exception) {
+                    runCatching { current.socket.close() }
+                    throw error
+                }
+            }
             if (!restart && (method(context) ?: Method.WIRELESS) == requested) return current
             current.socket.use {
                 it.soTimeout = STARTUP_MS.toInt()

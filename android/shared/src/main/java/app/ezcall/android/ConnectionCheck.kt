@@ -34,7 +34,8 @@ internal enum class LinkIssue(val label: String) {
 
 internal data class LinkSignal(val stage: LinkStage, val issue: LinkIssue? = null, val status: Int? = null)
 
-internal data class LinkAttempt(val signal: LinkSignal, val elapsedMs: Long, val milestones: List<LinkStage>) {
+internal data class LinkAttempt(val signal: LinkSignal, val elapsedMs: Long, val milestones: List<LinkStage>,
+                                val id: String, val timeline: List<JSONObject>, val responder: Boolean = false) {
     fun summary(context: Context, number: Int): String {
         val result = signal.issue?.let { context.linkCheckText(it.label) } ?: context.linkCheckText("ez_test_passed")
         val detail = signal.status?.let { "$result ($it)" } ?: result
@@ -44,6 +45,8 @@ internal data class LinkAttempt(val signal: LinkSignal, val elapsedMs: Long, val
     fun json() = JSONObject().put("stage", signal.stage.name.lowercase()).put("elapsed_ms", elapsedMs)
         .put("milestones", JSONArray(milestones.map { it.name.lowercase() }))
         .put("error", signal.issue?.name?.lowercase()).put("status", signal.status)
+        .put("attempt_id", id).put("observation", if (responder) "responder" else "initiator")
+        .put("timeline", JSONArray(timeline))
 }
 
 internal object ConnectionCheck {
@@ -55,25 +58,50 @@ internal object ConnectionCheck {
     private var request: String? = null
     private var sentAt = 0L
     private var profile: JSONObject? = null
+    private var context: Context? = null
+    private var serviceRunning: (() -> Boolean)? = null
+    private var attemptId = ""
     private var started = 0L
     private var last = LinkSignal(LinkStage.DISCOVERY)
     private var failure: LinkSignal? = null
     private val milestones = linkedSetOf<LinkStage>()
+    private val timeline = mutableListOf<JSONObject>()
     private val results = mutableListOf<LinkAttempt>()
+    private var peerProfile: JSONObject? = null
+    private val peerResults = mutableListOf<LinkAttempt>()
+    @Volatile
+    var reportGeneration = 0
+        private set
     val running get() = send != null
     val stage get() = if (request != null) LinkStage.ROUND_TRIP else last.stage
 
+    fun reset() {
+        reportGeneration++
+        handler.removeCallbacks(poll)
+        clearPending()
+        last = LinkSignal(LinkStage.DISCOVERY)
+        failure = null
+        milestones.clear()
+        timeline.clear()
+        results.clear()
+        peerResults.clear()
+        profile = null
+        peerProfile = null
+    }
+
     fun start(context: Context, role: String, nearby: Boolean, blocked: LinkIssue?,
               ping: (String) -> Boolean, reconnect: () -> Unit,
-              authenticatedOnly: (() -> Boolean)? = null, changed: () -> Unit) {
+              authenticatedOnly: (() -> Boolean)? = null, serviceRunning: () -> Boolean, changed: () -> Unit) {
         if (running) return
         results.clear()
-        profile = profile(context, role, nearby)
+        this.context = context.applicationContext
+        this.serviceRunning = serviceRunning
+        profile = profile(context, role, nearby, serviceRunning())
         this.changed = changed
         send = ping
         this.authenticatedOnly = authenticatedOnly
         this.reconnect = reconnect
-        begin()
+        begin(if (blocked == null) last.stage else LinkStage.PREREQUISITES)
         if (blocked != null) finish(LinkSignal(LinkStage.PREREQUISITES, blocked), retry = false) else poll.run()
     }
 
@@ -83,13 +111,40 @@ internal object ConnectionCheck {
         last = signal
         if (!running) return
         milestones += stage
+        if (updated) record(stage.name.lowercase(), signal)
         if (issue == null && (failure?.stage?.ordinal ?: stage.ordinal) < stage.ordinal) failure = null
         if (issue != null) failure = last
         if (updated) changed?.invoke()
     }
 
     fun reply(id: String) {
-        if (request == id) finish(LinkSignal(LinkStage.ROUND_TRIP), retry = false)
+        if (request == id) {
+            record("pong_received")
+            finish(LinkSignal(LinkStage.ROUND_TRIP), retry = false)
+        }
+    }
+
+    fun respond(context: Context, role: String, nearby: Boolean, serviceRunning: Boolean, id: String,
+                diagnostic: Boolean, queuePong: () -> Boolean): Boolean {
+        val received = SystemClock.elapsedRealtime()
+        val generation = reportGeneration
+        val queued = queuePong()
+        if (generation != reportGeneration) return queued
+        val reportId = id.lowercase()
+        if (diagnostic && runCatching { UUID.fromString(id).let { it.version() == 4 && it.variant() == 2 && it.toString() == reportId } }
+                .getOrDefault(false)) {
+            peerProfile = runCatching { profile(context, role, nearby, serviceRunning) }.getOrNull() ?: return queued
+            val error = if (queued) null else LinkIssue.SEND_FAILED
+            val took = elapsed(received)
+            val steps = listOf(step("ping_received", 0, context, serviceRunning),
+                step(if (queued) "pong_queued" else "round_trip", took, context, serviceRunning,
+                    LinkSignal(LinkStage.ROUND_TRIP, error)))
+            peerResults.removeAll { it.id == reportId }
+            if (peerResults.size == 2) peerResults.removeAt(0)
+            peerResults += LinkAttempt(LinkSignal(LinkStage.ROUND_TRIP, error), took,
+                listOf(LinkStage.ROUND_TRIP), reportId, steps, responder = true)
+        }
+        return queued
     }
 
     fun detail(context: Context): String? {
@@ -98,10 +153,13 @@ internal object ConnectionCheck {
         return (lines + progress).takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
 
-    fun report(): ByteArray? = profile?.takeIf {
-        !running && results.isNotEmpty() && results.all { it.signal.issue != null || it.signal.stage == LinkStage.ROUND_TRIP }
-    }?.let {
-        JSONObject().put("schema", 2).put("test", it).put("attempts", JSONArray(results.map(LinkAttempt::json)))
+    fun report(): ByteArray? {
+        if (running) return null
+        val attempts = results.filter { it.signal.issue != null || it.signal.stage == LinkStage.ROUND_TRIP }
+        if (attempts.isEmpty() && peerResults.isEmpty()) return null
+        return JSONObject().put("schema", 2).put("test", if (attempts.isEmpty()) peerProfile else profile)
+            .put("attempts", JSONArray(attempts.map(LinkAttempt::json)))
+            .apply { if (peerResults.isNotEmpty()) put("peer_attempts", JSONArray(peerResults.map(LinkAttempt::json))) }
             .toString().toByteArray(Charsets.UTF_8)
     }
 
@@ -113,7 +171,7 @@ internal object ConnectionCheck {
                     finish(LinkSignal(LinkStage.AUTHENTICATION), retry = false)
                     return
                 }
-                val id = UUID.randomUUID().toString()
+                val id = attemptId
                 if (runCatching { ping(id) }.getOrElse {
                         signal(LinkStage.ROUND_TRIP, LinkIssue.SEND_FAILED)
                         false
@@ -122,6 +180,7 @@ internal object ConnectionCheck {
                     sentAt = SystemClock.elapsedRealtime()
                     failure = null
                     milestones += LinkStage.ROUND_TRIP
+                    record("ping_sent")
                     changed?.invoke()
                 }
             }
@@ -136,10 +195,13 @@ internal object ConnectionCheck {
         }
     }
 
-    private fun begin() {
+    private fun begin(initialStage: LinkStage = last.stage) {
         started = SystemClock.elapsedRealtime()
+        attemptId = UUID.randomUUID().toString()
+        timeline.clear()
         milestones.clear()
-        milestones += last.stage
+        milestones += initialStage
+        record(initialStage.name.lowercase())
         failure = null
         request = null
         changed?.invoke()
@@ -147,30 +209,55 @@ internal object ConnectionCheck {
 
     private fun finish(result: LinkSignal, retry: Boolean) {
         handler.removeCallbacks(poll)
-        val elapsed = (SystemClock.elapsedRealtime() - started).coerceIn(0, 120_000)
-        results += LinkAttempt(result, elapsed, (milestones + result.stage).toList())
+        if (result.issue != null || timeline.lastOrNull()?.optString("step") != "pong_received") {
+            record(result.stage.name.lowercase(), result)
+        }
+        results += LinkAttempt(result, elapsed(started), (milestones + result.stage).toList(), attemptId, timeline.toList())
         request = null
         if (retry) {
             begin()
             runCatching { reconnect?.invoke() }
             handler.post(poll)
         } else {
-            send = null
-            authenticatedOnly = null
-            reconnect = null
             val listener = changed
-            changed = null
+            clearPending()
             listener?.invoke()
         }
     }
 
-    private fun profile(context: Context, role: String, nearby: Boolean): JSONObject {
+    private fun clearPending() {
+        request = null
+        send = null
+        authenticatedOnly = null
+        reconnect = null
+        serviceRunning = null
+        context = null
+        changed = null
+    }
+
+    private fun elapsed(since: Long) = (SystemClock.elapsedRealtime() - since).coerceIn(0, 120_000)
+
+    private fun record(name: String, signal: LinkSignal? = null) {
+        val app = context ?: return
+        // Keep the first stages and the most recent outcomes on noisy links.
+        if (timeline.size == 24) timeline.removeAt(12)
+        timeline += step(name, elapsed(started), app, serviceRunning?.invoke(), signal)
+    }
+
+    private fun step(name: String, elapsed: Long, context: Context, running: Boolean?, signal: LinkSignal? = null) =
+        JSONObject().put("step", name).put("elapsed_ms", elapsed)
+            .put("screen_on", context.getSystemService(PowerManager::class.java).isInteractive)
+            .put("service_running", running).put("error", signal?.issue?.name?.lowercase()).put("status", signal?.status)
+
+    private fun profile(context: Context, role: String, nearby: Boolean, running: Boolean): JSONObject {
         val power = context.getSystemService(PowerManager::class.java)
         val activity = context.getSystemService(ActivityManager::class.java)
         val bluetooth = context.getSystemService(BluetoothManager::class.java).adapter
         val app = context.packageManager.getPackageInfo(context.packageName, 0)
         return JSONObject().put("role", role).put("model", Build.MODEL).put("os", Build.VERSION.RELEASE)
-            .put("app", app.versionName).put("bluetooth_on", runCatching { bluetooth?.isEnabled }.getOrNull())
+            .put("app", app.versionName).put("app_build", androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(app).toString())
+            .put("firmware", Build.VERSION.INCREMENTAL).put("screen_on", power.isInteractive).put("service_running", running)
+            .put("bluetooth_on", runCatching { bluetooth?.isEnabled }.getOrNull())
             .put("nearby_permission", nearby).put("power_save", power.isPowerSaveMode)
             .put("battery_optimized", !power.isIgnoringBatteryOptimizations(context.packageName))
             .put("background_restricted", if (Build.VERSION.SDK_INT >= 28) activity.isBackgroundRestricted else null)
@@ -181,13 +268,16 @@ private fun Context.linkCheckText(name: String, vararg args: Any) =
     getString(resources.getIdentifier(name, "string", packageName), *args)
 
 internal fun Activity.confirmConnectionTestReport(report: ByteArray) {
+    val generation = ConnectionCheck.reportGeneration
     ModalSheetBuilder(this).setTitle(linkCheckText("ez_link_check_send"))
         .setMessage(linkCheckText("ez_link_check_consent"))
         .setNegativeButton(linkCheckText("ez_cancel"), null)
         .setPositiveButton(linkCheckText("ez_link_check_send")) { _, _ ->
             Thread {
+                if (generation != ConnectionCheck.reportGeneration) return@Thread
                 val sent = runCatching { uploadDiagnosticReport(report) }.getOrDefault(false)
                 runOnUiThread {
+                    if (generation != ConnectionCheck.reportGeneration) return@runOnUiThread
                     if (!isDestroyed) Toast.makeText(this, linkCheckText(if (sent) "ez_link_check_sent"
                         else "ez_link_check_failed"), Toast.LENGTH_LONG).show()
                 }

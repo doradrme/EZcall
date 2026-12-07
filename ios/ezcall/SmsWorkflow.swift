@@ -58,6 +58,7 @@ struct SMSLocal: Codable, Equatable, Sendable {
     var overrides: [String: Bool] = [:]
     var pending: Set<String> = []
     var deleted: Set<String> = []
+    var deletedRows: [String: Set<Int64>]? = nil
     var muted: Set<String> = []
     var blocked: Set<String> = []
     var mirrorRead = false
@@ -91,6 +92,14 @@ struct SMSLocal: Codable, Equatable, Sendable {
 
     mutating func delete(_ ids: Set<String>) {
         deleted.formUnion(ids)
+        clearReadChanges(ids)
+    }
+
+    func isDeleted(_ sms: RelaySMS) -> Bool {
+        deleted.contains(sms.id) || sms.row.map { deletedRows?[sms.id]?.contains($0) == true } == true
+    }
+
+    mutating func clearReadChanges(_ ids: Set<String>) {
         pending.subtract(ids)
         for id in ids { overrides.removeValue(forKey: id) }
     }
@@ -112,20 +121,45 @@ struct SMSDeleteRequest: Encodable {
 }
 
 struct SMSReadResult: Decodable { let id: String; let applied: [String] }
+struct SMSDeleteResult: Decodable {
+    let id: String
+    let applied: [String]
+    let rows: [SMSTombstones.Receipt]?
+}
 struct SMSUnreadBatch: Decodable { let rows: [Int64] }
 
 struct SMSTombstones: Sendable {
-    struct Batch: Decodable { let ids: [String] }
+    struct Receipt: Decodable, Equatable, Sendable {
+        let id: String
+        let row: Int64
+        let legacy: String?
+
+        var isValid: Bool {
+            SMSTombstones.validID(id) && row > 0 && (legacy.map(SMSTombstones.validID) ?? true)
+        }
+
+        func matches(_ item: SMSDeleteRequest.Item) -> Bool {
+            (item.id == id || item.id == legacy) && (item.row.map { $0 == row } ?? true)
+        }
+    }
+    struct Batch: Decodable { let ids: [String]; let rows: [Receipt]? }
     private(set) var ids: Set<String> = []
+    private(set) var rows: [String: Receipt] = [:]
     private var count = 0
 
-    mutating func add(_ batch: [String]) -> Bool {
-        guard (1...100).contains(batch.count), count + batch.count <= 5_000,
-              batch.allSatisfy({ $0.utf8.count == 64 && $0.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } })
+    mutating func add(_ batch: [String], rows receipts: [Receipt] = []) -> Bool {
+        let incoming = Set(batch)
+        guard (1...100).contains(batch.count), count + batch.count <= 5_000, batch.allSatisfy(Self.validID),
+              receipts.count <= batch.count, receipts.allSatisfy({ $0.isValid && incoming.contains($0.id) })
         else { return false }
-        ids.formUnion(batch)
+        ids.formUnion(incoming)
+        for receipt in receipts { rows[receipt.id] = receipt }
         count += batch.count
         return true
+    }
+
+    private static func validID(_ value: String) -> Bool {
+        value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 }
 
@@ -213,25 +247,69 @@ func smsThreadKey(_ address: String) -> String {
     return value.lowercased()
 }
 
+enum SMSImportCheckpoint {
+    static func canDefer(historicalPage: Bool, unsavedPages: Int) -> Bool {
+        historicalPage && unsavedPages < 3
+    }
+}
+
 enum SMSCode {
-    // Keep these patterns in sync with Android Receiver's smsCode.
+    static let copyLifetime: TimeInterval = 2 * 60 * 60
+
+    static func copyable(_ text: String, receivedAt: Date, now: Date = Date()) -> String? {
+        guard receivedAt <= now, now < receivedAt.addingTimeInterval(copyLifetime) else { return nil }
+        return extract(text)
+    }
+
+    // Both the notification action and the message bubble use this detector.
     private static let keyword = try! NSRegularExpression(
         pattern: #"(?<![\p{L}\p{M}])(?:code|passcode|otp|pin|verification|کد(?:[‌ ]?(?:ورود|تأیید|تایید))?|رمز(?:[‌ ]?عبور)?|تحقق)(?![\p{L}\p{M}])"#,
         options: .caseInsensitive)
     private static let digits = try! NSRegularExpression(pattern: #"(?<![\p{L}\p{M}\p{Nd}])([\p{Nd}]{4,8})(?![\p{L}\p{M}\p{Nd}])"#)
+    private static let persianCode = try! NSRegularExpression(
+        pattern: #"(?<![\p{L}\p{M}])(?:کد[ \t]*[:：]|(?:کد[ \t]*(?:ورود|ت[اأ]یید|تصدیق|احراز[ \t]*هویت|فعال[ \t]*سازی|اعتبار[ \t]*سنجی|امنیتی|یک[ \t]*بار[ \t]*مصرف)|رمز[ \t]*(?:ورود|پویا|موقت|یک[ \t]*بار[ \t]*مصرف))(?![\p{L}\p{M}])(?:[^\p{Nd}:：\r\n]{0,60}[:：]|[ \t]*(?:شما[ \t]*)?[-–=]?))\s*([\p{Nd}]{4,8})(?![\p{L}\p{M}\p{Nd}])"#)
+    private static let serviceAndCode = try! NSRegularExpression(
+        pattern: #"\A\s*(?:<#>\s*)?(?:(?:دیجی[ \t]*کالا|digikala|اسنپ!?|snapp!?)\s*[:：]?\s*\R[ \t]*([\p{Nd}]{4,8})|([\p{Nd}]{4,8})[ \t]*\R[ \t]*(?:دیجی[ \t]*کالا|digikala|اسنپ!?|snapp!?))\s*\z"#,
+        options: .caseInsensitive)
+    private static let nonLoginCode = try! NSRegularExpression(
+        pattern: #"(?<![\p{L}\p{M}])کد[ \t]*(?:تخفیف|سفارش|رهگیری|پیگیری|مرسوله|پستی|معرفی|کالا)(?![\p{L}\p{M}])"#)
 
     static func extract(_ text: String) -> String? {
         guard SMSReaction.parse(text) == nil else { return nil }
         if let last = RelayPasscode.originLine(in: text) {
-            return RelayPasscode.originBound(last)?.code
+            var parts = last.split(whereSeparator: \.isWhitespace).map(String.init)
+            if parts.dropFirst().contains(where: { $0.hasPrefix("#") }) {
+                parts[1] = parts[1].map { character in
+                    if character.unicodeScalars.count == 1,
+                       character.unicodeScalars.first?.properties.generalCategory == .decimalNumber,
+                       let digit = character.wholeNumberValue { return String(digit) }
+                    return String(character)
+                }.joined()
+                return RelayPasscode.originBound(parts.joined(separator: " "))?.code
+            }
         }
-        let bounds = NSRange(text.startIndex..., in: text)
-        guard keyword.firstMatch(in: text, range: bounds) != nil else { return nil }
-        let codes = Set(digits.matches(in: text, range: bounds).compactMap { match -> String? in
-            guard let range = Range(match.range(at: 1), in: text),
-                  text[..<range.lowerBound].last(where: { !$0.isWhitespace }).map({ $0 != "+" && !$0.isCurrency }) != false
+        let normalized = String(text.precomposedStringWithCanonicalMapping.unicodeScalars.filter {
+            $0.properties.generalCategory != .format && !(0x064B...0x065F).contains($0.value)
+        })
+            .replacingOccurrences(of: "ي", with: "ی")
+            .replacingOccurrences(of: "ك", with: "ک")
+        let bounds = NSRange(normalized.startIndex..., in: normalized)
+        func code(_ match: NSTextCheckingResult, group: Int = 1) -> String? {
+            guard let range = Range(match.range(at: group), in: normalized) else { return nil }
+            return normalized[range].compactMap { $0.wholeNumberValue }.map(String.init).joined()
+        }
+        let labeled = Set(persianCode.matches(in: normalized, range: bounds).compactMap { code($0) })
+        if !labeled.isEmpty { return labeled.count == 1 ? labeled.first : nil }
+        if let service = serviceAndCode.firstMatch(in: normalized, range: bounds) {
+            return code(service) ?? code(service, group: 2)
+        }
+        guard nonLoginCode.firstMatch(in: normalized, range: bounds) == nil,
+              keyword.firstMatch(in: normalized, range: bounds) != nil else { return nil }
+        let codes = Set(digits.matches(in: normalized, range: bounds).compactMap { match -> String? in
+            guard let range = Range(match.range(at: 1), in: normalized),
+                  normalized[..<range.lowerBound].last(where: { !$0.isWhitespace }).map({ $0 != "+" && !$0.isCurrency }) != false
             else { return nil }
-            return text[range].compactMap { $0.wholeNumberValue }.map(String.init).joined()
+            return code(match)
         })
         return codes.count == 1 ? codes.first : nil
     }
@@ -268,6 +346,23 @@ enum SMSReaction: String, CaseIterable {
     }
 
     func message(quoting body: String) -> String { "\(rawValue) “\(body)”" }
+
+    static func targets(in chronologicalMessages: [RelaySMS], showing messageID: String? = nil) -> [String: String] {
+        var targetByBody: [String: String] = [:]
+        var duplicates = Set<String>()
+        var targets: [String: String] = [:]
+        for sms in chronologicalMessages {
+            if let target = sms.reactionTargetID {
+                targets[sms.id] = target
+            } else if sms.id != messageID, let (_, quoted) = parse(sms.body),
+                      let target = targetByBody[quoted], !duplicates.contains(quoted) {
+                targets[sms.id] = target
+            } else {
+                if targetByBody.updateValue(sms.id, forKey: sms.body) != nil { duplicates.insert(sms.body) }
+            }
+        }
+        return targets
+    }
 
     static func parse(_ body: String) -> (SMSReaction, String)? {
         for reaction in allCases {

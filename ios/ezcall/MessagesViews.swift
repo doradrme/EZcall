@@ -12,7 +12,57 @@ extension EnvironmentValues {
     }
 }
 import UIKit
-import UniformTypeIdentifiers
+
+struct MessageInboxActions: View {
+    @Binding var search: String
+    let canCompose: Bool
+    var height: CGFloat = 50
+    let compose: () -> Void
+    @FocusState private var searching: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                TextField("Search messages", text: $search)
+                    .focused($searching)
+                    .submitLabel(.search)
+                    .onSubmit { searching = false }
+                if !search.isEmpty {
+                    Button { search = "" } label: {
+                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
+                }
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 8)
+            .frame(maxWidth: .infinity, minHeight: height)
+            .capsuleGlass()
+
+            newMessage
+        }
+    }
+
+    private var newMessage: some View {
+        Button {
+            searching = false
+            compose()
+        } label: {
+            Image(systemName: "square.and.pencil")
+                .font(.title3.weight(.semibold))
+                .frame(width: height, height: height)
+                .capsuleGlass()
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("New Message")
+        .disabled(!canCompose)
+    }
+}
 
 struct MessageDestination: Hashable {
     let address: String
@@ -28,16 +78,16 @@ struct MessageDestination: Hashable {
 struct MessagesView: View {
     @ObservedObject var relay: RelayController
     @Binding var composing: Bool
+    @Binding var search: String
+    @Binding var selectingThreads: Bool
+    @Binding var filter: String
+    @Binding var showingScheduledSMS: Bool
+    let preview: Bool
+    let actionsInDock: Bool
+    let landscapePreview: Bool
     @Environment(\.layoutDirection) private var layoutDirection
-    @State private var search = ""
-    @State private var filter = "inbox"
     @State private var deleteIDs: Set<String> = []
-    @State private var selectingThreads = false
     @State private var selectedThreads: Set<String> = []
-    @State private var showingScheduledSMS = false
-
-    let showCalls: (() -> Void)?
-    @FocusState private var searching: Bool
 
     private struct Thread: Identifiable {
         let id: String
@@ -98,49 +148,19 @@ struct MessagesView: View {
             }
         }
         .navigationTitle("Messages")
+        .navigationBarTitleDisplayMode(landscapePreview ? .inline : .automatic)
         .navigationDestination(for: MessageDestination.self) { destination in
             ConversationView(relay: relay, address: destination.address, messageID: destination.messageID)
         }
-        .toolbar(.hidden, for: .tabBar)
         .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom) {
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if preview && !landscapePreview && !selectingThreads { inboxActions }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             if selectingThreads {
                 threadSelectionActions
-            } else {
-                HStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                        TextField("Search messages", text: $search)
-                            .focused($searching)
-                            .submitLabel(.search)
-                            .onSubmit { searching = false }
-                        if !search.isEmpty {
-                            Button { search = "" } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .frame(width: 44, height: 44)
-                            }
-                            .accessibilityLabel("Clear search")
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 48)
-                    .capsuleGlass()
-                    Button {
-                        searching = false
-                        composing = true
-                    } label: {
-                        Image(systemName: "square.and.pencil")
-                            .font(.title2.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 54, height: 54)
-                            .capsuleGlass()
-                    }
-                    .accessibilityLabel("New Message")
-                    .disabled(!relay.isPaired)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 6)
+            } else if landscapePreview || (!preview && !actionsInDock) {
+                inboxActions
             }
         }
         .confirmationDialog("Delete Messages?", isPresented: Binding(
@@ -151,46 +171,17 @@ struct MessagesView: View {
             Text(LocalizedStringKey(relay.retainedSMSOnly(ids) ? "Delete the selected messages from this iPhone?" :
                     "Permanently delete the selected SMS from this iPhone and the sending Android?"))
         }
-        .toolbar {
-            ToolbarItem(placement: .navigationBarLeading) {
-                Menu {
-                    Picker("Filter Messages", selection: $filter) {
-                        Text("Inbox").tag("inbox")
-                        Text("Unread").tag("unread")
-                        Text("Blocked").tag("blocked")
-                    }
-                    if relay.canScheduleSMS {
-                        Button { showingScheduledSMS = true } label: { Label("Scheduled SMS", systemImage: "clock") }
-                    }
-                    Button {
-                        searching = false
-                        selectingThreads.toggle()
-                        selectedThreads.removeAll()
-                    } label: {
-                        Label(LocalizedStringKey(selectingThreads ? "Done" : "Select Conversations"), systemImage: "checkmark.circle")
-                    }
-                } label: {
-                    Label("Filter Messages", systemImage: "line.3.horizontal.decrease.circle")
-                        .labelStyle(.iconOnly)
-                }
-            }
-            if let showCalls {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        searching = false
-                        showCalls()
-                    } label: {
-                        Image(systemName: "phone.fill")
-                            .font(.title3.weight(.semibold))
-                            .frame(minWidth: 44, minHeight: 44)
-                    }
-                    .accessibilityLabel("Back to Calls")
-                    .tint(Color.primary)
-                }
-            }
-        }
+        .onChange(of: selectingThreads) { _ in selectedThreads.removeAll() }
+        .onDisappear { selectingThreads = false }
         .sheet(isPresented: $showingScheduledSMS) { ScheduledSMSList(relay: relay) }
         .refreshable { await relay.refresh() }
+    }
+
+    private var inboxActions: some View {
+        MessageInboxActions(search: $search, canCompose: relay.isPaired, height: landscapePreview ? 44 : 50) { composing = true }
+            .frame(maxWidth: landscapePreview ? 338 : .infinity)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
     }
 
     private func messageIDs(for addresses: Set<String>) -> Set<String> {
@@ -335,7 +326,7 @@ struct ConversationView: View {
     @State private var deleteIDs: Set<String> = []
     @State private var selectedMessages: Set<String> = []
     @State private var selectingMessages = false
-    @State private var reactionRow: Row?
+    @State private var reactionMessageID: String?
     @Environment(\.openSMSForward) private var openSMSForward
     @State private var scrollPosition: String?
 
@@ -399,7 +390,7 @@ struct ConversationView: View {
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(selectedMessages.contains(row.id) ? .isSelected : [])
                     } else {
-                        bubbleRow(row)
+                        reactionAnchor(row)
                             .font(.body)
                             .padding(.top, row.separator ? 0 : 10)
                     }
@@ -411,11 +402,11 @@ struct ConversationView: View {
                             .frame(maxWidth: .infinity, alignment: row.received ? .leading : .trailing)
                             .accessibilityLabel(row.reactions.map { ezText($0.label) }.joined(separator: ", "))
                     }
-                    if !selectingMessages, row.received, let code = SMSCode.extract(row.body) {
-                        Button { copyCode(code) } label: { Label("Copy Code", systemImage: "doc.on.doc") }
-                            .buttonStyle(.borderless)
-                            .frame(minHeight: 44)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    if !selectingMessages, row.received, SMSCode.copyable(row.body, receivedAt: row.date) != nil {
+                        let expiry = row.date.addingTimeInterval(SMSCode.copyLifetime)
+                        TimelineView(.explicit([expiry])) { context in
+                            if context.date < expiry { copyCodeButton(row) }
+                        }
                     }
                 }
                 .id(row.id)
@@ -423,6 +414,28 @@ struct ConversationView: View {
             status
             Color.clear.frame(height: 1).id("bottom")
         }
+    }
+
+    private func copyCodeButton(_ row: Row) -> some View {
+        let copied = relay.copiedSMSCodeMessageID == row.id
+        return Button {
+            relay.copySMSCode(in: row.body, receivedAt: row.date, messageID: row.id)
+        } label: {
+            Label {
+                Text(copied ? LocalizedStringKey("Code Copied") : "Copy Code")
+            } icon: {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(Color.accentColor.opacity(0.13), in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.accentColor)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private struct Row: Identifiable {
@@ -437,7 +450,8 @@ struct ConversationView: View {
 
     /// An SMS from this conversation that still needs a send result.
     private var pending: RelayController.OutgoingSMS? {
-        guard let outgoing = relay.outgoingSMS, smsThreadKey(outgoing.address) == address else { return nil }
+        guard let outgoing = relay.outgoingSMS, outgoing.reactionTargetID == nil,
+              smsThreadKey(outgoing.address) == address else { return nil }
         if !outgoing.canStoreInHistory, relay.data.messages.contains(where: {
             smsThreadKey($0.address) == address && $0.direction == "out" && $0.body == outgoing.body &&
                 $0.timestamp > outgoing.date.addingTimeInterval(-300)
@@ -456,19 +470,26 @@ struct ConversationView: View {
 
     private var rows: [Row] {
         var rows: [Row] = []
-        var latestByBody: [String: Int] = [:]
-        var reactions: [Int: [String: SMSReaction]] = [:]
-        for sms in threadMessages.sorted(by: { $0.date < $1.date }) {
-            if let (reaction, quoted) = SMSReaction.parse(sms.body), let index = latestByBody[quoted],
-               sms.id != messageID {
-                reactions[index, default: [:]][sms.direction] = reaction
+        let messages = threadMessages.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
+            .filter { sms in
+                guard let outgoing = relay.outgoingSMS, outgoing.reactionTargetID != nil else { return true }
+                return sms.reactionTargetID != nil || sms.direction != "out" || sms.body != outgoing.body ||
+                    smsThreadKey(outgoing.address) != address ||
+                    !(-2...120).contains(sms.timestamp.timeIntervalSince(outgoing.date))
+            }
+        let targets = SMSReaction.targets(in: messages, showing: messageID)
+        var reactions: [String: [String: SMSReaction]] = [:]
+        for sms in messages {
+            if let target = targets[sms.id], let (reaction, _) = SMSReaction.parse(sms.body) {
+                reactions[target, default: [:]][sms.direction] = reaction
             } else {
-                latestByBody[sms.body] = rows.count
                 rows.append(Row(id: sms.id, body: sms.body, date: sms.timestamp, received: sms.direction == "in"))
             }
         }
-        for (index, group) in reactions {
-            rows[index].reactions = ["in", "out"].compactMap { group[$0] }
+        for index in rows.indices {
+            if let group = reactions[rows[index].id] {
+                rows[index].reactions = ["in", "out"].compactMap { group[$0] }
+            }
         }
         if let pending {
             rows.append(Row(id: "pending-" + pending.id, body: pending.body, date: pending.date,
@@ -483,6 +504,9 @@ struct ConversationView: View {
     private var threadMessages: [RelaySMS] { relay.data.messages.filter { smsThreadKey($0.address) == address } }
     private var threadIDs: Set<String> { Set(threadMessages.map(\.id)) }
     private var blocked: Bool { relay.data.smsLocal?.isBlocked(address) == true }
+    private var canReact: Bool {
+        !blocked && !selectingMessages && relay.canSendSMS && !relay.sendingSMS && smsDestination(address) != nil
+    }
 
     private var contact: RelayContact? { relay.contact(for: address) }
     private var contactName: String? { contact.flatMap { $0.name.isEmpty ? nil : $0.name } }
@@ -492,7 +516,7 @@ struct ConversationView: View {
             .scrollDismissesKeyboard(.interactively)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -524,8 +548,11 @@ struct ConversationView: View {
         .onChange(of: threadIDs) { [threadIDs] current in
             selectedMessages.formIntersection(current)
             deleteIDs.formIntersection(current)
-            if let row = reactionRow, !current.contains(row.id) { reactionRow = nil }
+            if let id = reactionMessageID, !current.contains(id) { reactionMessageID = nil }
             if !blocked { relay.markSMS(current.subtracting(threadIDs), read: true, manual: false) }
+        }
+        .onChange(of: canReact) { available in
+            if !available { reactionMessageID = nil }
         }
         .confirmationDialog("Delete Messages?", isPresented: Binding(
             get: { !deleteIDs.isEmpty }, set: { if !$0 { deleteIDs = [] } }
@@ -535,17 +562,6 @@ struct ConversationView: View {
             Text(LocalizedStringKey(relay.retainedSMSOnly(ids) ? "Delete the selected messages from this iPhone?" :
                     "Permanently delete the selected SMS from this iPhone and the sending Android?"))
         }
-        .confirmationDialog("React", isPresented: Binding(
-            get: { reactionRow != nil }, set: { if !$0 { reactionRow = nil } }
-        ), titleVisibility: .visible, presenting: reactionRow) { row in
-            ForEach(SMSReaction.allCases, id: \.self) { reaction in
-                Button("\(reaction.emoji)  \(ezText(reaction.label))") {
-                    if relay.sendSMS(to: address, body: reaction.message(quoting: row.body)) == nil {
-                        relay.notice = ezText("Could not send this reaction. Check the connection and message length.")
-                    }
-                }
-            }
-        } message: { _ in Text("Your reaction is sent as a text message.") }
         .confirmationDialog("Block Sender in EZcall?", isPresented: $confirmBlock, titleVisibility: .visible) {
             Button("Block Sender", role: .destructive) { relay.editSMSLocal { $0.blocked.insert(address) } }
         } message: { Text("This hides the conversation and silences alerts on this iPhone.") }
@@ -617,6 +633,58 @@ struct ConversationView: View {
             .padding(.bottom, 8)
     }
 
+    @ViewBuilder
+    private func reactionAnchor(_ row: Row) -> some View {
+        if #available(iOS 16.4, *) {
+            bubbleRow(row)
+                .popover(isPresented: Binding(
+                    get: { reactionMessageID == row.id },
+                    set: { if !$0 && reactionMessageID == row.id { reactionMessageID = nil } }
+                )) {
+                    reactionRail(row)
+                        .padding(8)
+                        .presentationCompactAdaptation(.popover)
+                }
+        } else {
+            VStack(spacing: 4) {
+                if reactionMessageID == row.id {
+                    reactionRail(row)
+                        .padding(4)
+                        .background(.regularMaterial, in: Capsule())
+                        .frame(maxWidth: .infinity, alignment: row.received ? .leading : .trailing)
+                }
+                bubbleRow(row)
+            }
+        }
+    }
+
+    private func reactionRail(_ row: Row) -> some View {
+        let buttons = HStack(spacing: 0) {
+            ForEach(SMSReaction.allCases, id: \.self) { reaction in
+                Button {
+                    guard reactionMessageID == row.id else { return }
+                    reactionMessageID = nil
+                    if !relay.sendReaction(reaction, to: row.id, in: address) {
+                        relay.notice = ezText("Could not send this reaction. Check the connection and message length.")
+                    }
+                } label: {
+                    Text(verbatim: reaction.emoji)
+                        .font(.system(size: 24))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(ezText(reaction.label))
+            }
+        }
+        return ViewThatFits(in: .horizontal) {
+            buttons.fixedSize(horizontal: true, vertical: false)
+            ScrollView(.horizontal, showsIndicators: false) { buttons }
+                .frame(height: 44)
+        }
+        .accessibilityAction(.escape) { reactionMessageID = nil }
+    }
+
     private func bubbleRow(_ row: Row) -> some View {
         let text = Self.linked(row.body)
         let url = text.runs.count == 1 ? text.runs.first?.link : nil
@@ -645,8 +713,10 @@ struct ConversationView: View {
                 .contentShape(.contextMenuPreview, shape)
                 .contextMenu {
                     Button {
-                        if let code = SMSCode.extract(row.body) { copyCode(code) }
-                        else { UIPasteboard.general.string = row.body }
+                        if !relay.copySMSCode(in: row.body, receivedAt: row.date, messageID: row.id) {
+                            if SMSCode.extract(row.body) != nil { relay.copySensitiveSMSText(row.body) }
+                            else { UIPasteboard.general.string = row.body }
+                        }
                     } label: { Label("Copy", systemImage: "doc.on.doc") }
                     Button { openSMSForward?(row.body) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
                     if !row.pending && !selectingMessages {
@@ -654,8 +724,10 @@ struct ConversationView: View {
                             selectedMessages = [row.id]
                             selectingMessages = true
                         } label: { Label("Select", systemImage: "checkmark.circle") }
-                        if relay.canSendSMS && !relay.sendingSMS && smsDestination(address) != nil {
-                            Button { reactionRow = row } label: { Label("React", systemImage: "face.smiling") }
+                        if canReact {
+                            Button { reactionMessageID = reactionMessageID == row.id ? nil : row.id } label: {
+                                Label("React", systemImage: "face.smiling")
+                            }
                         }
                         if let sms = relay.data.messages.first(where: { $0.id == row.id }), row.received {
                             let unread = relay.data.unread(sms)
@@ -725,7 +797,7 @@ struct ConversationView: View {
             Spacer()
             Menu {
                 Button("Copy") {
-                    if selection.contains(where: { SMSCode.extract($0.body) != nil }) { copyCode(text) }
+                    if selection.contains(where: { SMSCode.extract($0.body) != nil }) { relay.copySensitiveSMSText(text) }
                     else { UIPasteboard.general.string = text }
                 }
                 Button("Forward") { openSMSForward?(text) }
@@ -741,11 +813,6 @@ struct ConversationView: View {
         .padding(.horizontal)
         .frame(minHeight: 48)
         .background(.bar)
-    }
-
-    private func copyCode(_ code: String) {
-        UIPasteboard.general.setItems([[UTType.plainText.identifier: code]],
-            options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
     }
 
     private func retry() {

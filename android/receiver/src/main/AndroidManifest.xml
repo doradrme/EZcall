@@ -79,6 +79,7 @@
             android:foregroundServiceType="connectedDevice|microphone|location"
             tools:ignore="ForegroundServicePermission" />
         <receiver android:name=".SmsNotificationAction" android:exported="false" />
+        <receiver android:name=".DeclineCallNotification" android:exported="false" />
         <receiver android:name=".ReceiverBoot" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

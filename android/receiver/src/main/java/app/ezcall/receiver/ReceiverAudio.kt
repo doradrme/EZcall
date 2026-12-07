@@ -22,6 +22,37 @@ import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
+internal class MicrophoneMute {
+    class State(val muted: Boolean)
+
+    @Volatile var state = State(false)
+        private set
+
+    fun setMuted(muted: Boolean) {
+        if (state.muted != muted) state = State(muted)
+    }
+
+    fun accepts(capture: State) = !capture.muted && state === capture
+}
+
+internal class MicrophoneInterruption {
+    private var deadline: Long? = null
+
+    fun waiting(silenced: Boolean, now: Long, onInterrupted: () -> Unit): Boolean {
+        val until = deadline
+        check(until == null || now < until) { "Microphone silenced by Android" }
+        if (!silenced) {
+            deadline = null
+            return false
+        }
+        if (until == null) {
+            deadline = now + 5_000
+            onInterrupted()
+        }
+        return true
+    }
+}
+
 @SuppressLint("MissingPermission") // The service enables microphone capture only after a visible, granted request.
 internal class ReceiverAudio(
     private val routing: Future<*>,
@@ -44,15 +75,18 @@ internal class ReceiverAudio(
     private var playbackDevice: AudioTrack? = null
     private var recordingDevice: AudioRecord? = null
     @Volatile private var running = true
+    val microphoneMute = MicrophoneMute()
 
     init {
         thread(name = "ezcall-playback") { runCatching { play() }.onFailure { if (running) onError(it) } }
     }
 
-    fun startMicrophone(payloadLimit: Int, sendRaw: ((ByteArray, Long) -> Boolean)?, send: (ByteArray, Long) -> Unit,
-                        onRecording: () -> Unit, onError: (Throwable) -> Unit) {
+    fun startMicrophone(payloadLimit: Int, sendRaw: ((ByteArray, Long, MicrophoneMute.State) -> Boolean)?,
+                        send: (ByteArray, Long, MicrophoneMute.State) -> Unit, onRecording: () -> Unit,
+                        onInterrupted: () -> Unit, onError: (Throwable) -> Unit) {
         thread(name = "ezcall-microphone") {
-            runCatching { record(payloadLimit, sendRaw, send, onRecording) }.onFailure { if (running) onError(it) }
+            runCatching { record(payloadLimit, sendRaw, send, onRecording, onInterrupted) }
+                .onFailure { if (running) onError(it) }
         }
     }
 
@@ -283,10 +317,12 @@ internal class ReceiverAudio(
         }
     }
 
-    private fun record(payloadLimit: Int, sendRaw: ((ByteArray, Long) -> Boolean)?,
-                       send: (ByteArray, Long) -> Unit, onRecording: () -> Unit) {
+    private fun record(payloadLimit: Int, sendRaw: ((ByteArray, Long, MicrophoneMute.State) -> Boolean)?,
+                       send: (ByteArray, Long, MicrophoneMute.State) -> Unit, onRecording: () -> Unit,
+                       onInterrupted: () -> Unit) {
         routing.get()
         if (!running) return
+        var capture = microphoneMute.state
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
         val buffer = ByteArray(if (sendRaw == null) Opus.FRAME_BYTES else LanPcm.FRAME_BYTES)
         val halves = LanPcm.Pair()
@@ -298,8 +334,16 @@ internal class ReceiverAudio(
         var microphonePeak = 0
         var silentMicrophoneFrames = 0
         val micSignal = TestSignal()
+        val interruption = MicrophoneInterruption()
+        var encoder: Opus.Encoder? = null
+        fun discardCapturedAudio() {
+            halves.clear()
+            val previous = encoder
+            encoder = null
+            previous?.release()
+        }
         try {
-            val encoder = Opus.Encoder(payloadLimit)
+            encoder = Opus.Encoder(payloadLimit)
             try {
                 synchronized(devices) {
                     if (!running) return
@@ -311,9 +355,31 @@ internal class ReceiverAudio(
                 var recording = false
                 var filled = 0
                 var framesUntilCheck = 0
+                var silenced = false
+                var restartedStaleCapture = false
                 var lastFrameAt = SystemClock.elapsedRealtime()
                 var captureClock = PcmCaptureClock()
+                fun restartCapture(): Boolean {
+                    synchronized(devices) {
+                        if (!running) return false
+                        source.stop()
+                        source.startRecording()
+                        check(source.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+                    }
+                    filled = 0
+                    captureClock = PcmCaptureClock()
+                    framesUntilCheck = 0
+                    lastFrameAt = SystemClock.elapsedRealtime()
+                    return true
+                }
                 while (running) {
+                    val current = microphoneMute.state
+                    if (current !== capture) {
+                        discardCapturedAudio()
+                        // Restart after unmute to discard unread samples in Android's capture buffer.
+                        if (!current.muted && !restartCapture()) return
+                        capture = current
+                    }
                     val length = source.read(buffer, filled, buffer.size - filled, AudioRecord.READ_BLOCKING)
                     if (length <= 0) onTestDetail?.invoke("AudioRecord read failed: code=$length")
                     check(length > 0) { "Microphone read failed ($length)" }
@@ -330,33 +396,35 @@ internal class ReceiverAudio(
                     }
                     lastFrameAt = frameAt
                     if (framesUntilCheck == 0) {
-                        val silenced = source.activeRecordingConfiguration?.isClientSilenced == true
-                        if (silenced) onTestDetail?.invoke("AudioRecord was silenced by Android")
-                        check(!silenced) { "Microphone silenced by Android" }
-                        framesUntilCheck = 15
+                        source.activeRecordingConfiguration?.let { silenced = it.isClientSilenced }
+                        framesUntilCheck = if (silenced) 5 else 15
                     }
                     framesUntilCheck--
+                    // Keep the recorder open so Android can restore its access during a short interruption.
+                    if (interruption.waiting(silenced, frameAt) {
+                        onTestDetail?.invoke("AudioRecord was silenced by Android")
+                        recording = false
+                        discardCapturedAudio()
+                        onInterrupted()
+                    }) continue
+                    if (captureClock.isStale(capturedAt, frameAt)) {
+                        halves.clear()
+                        if (captureClock.isStalled(frameAt)) {
+                            check(!restartedStaleCapture) { "Microphone capture is still delayed after reopening" }
+                            restartedStaleCapture = true
+                            discardCapturedAudio()
+                            if (!restartCapture()) return
+                            Log.i("EzcallReceiver", "Reopened delayed microphone capture")
+                        }
+                        continue
+                    }
+                    restartedStaleCapture = false
                     if (!recording) {
                         recording = true
                         onTestDetail?.invoke("AudioRecord first read: routed device type=${source.routedDevice?.type ?: "unknown"}")
                         onRecording()
                     }
-                    if (captureClock.isStale(capturedAt, frameAt)) {
-                        halves.clear()
-                        if (captureClock.isStalled(frameAt)) {
-                            synchronized(devices) {
-                                if (!running) return
-                                source.stop()
-                                source.startRecording()
-                                check(source.recordingState == AudioRecord.RECORDSTATE_RECORDING)
-                            }
-                            captureClock = PcmCaptureClock()
-                            framesUntilCheck = 0
-                            lastFrameAt = SystemClock.elapsedRealtime()
-                            Log.i("EzcallReceiver", "Reopened delayed microphone capture")
-                        }
-                        continue
-                    }
+                    if (!microphoneMute.accepts(capture)) continue
                     recordedFrames++
                     if (testLog != null) {
                         val level = PcmLevel.read(buffer)
@@ -365,17 +433,18 @@ internal class ReceiverAudio(
                         if (level.peak == 0) silentMicrophoneFrames++
                         if (micSignal.observe(level)) onTestStep?.invoke(ReceiverTestStep.MIC_SIGNAL)
                     }
-                    if (sendRaw?.invoke(buffer, capturedAt) == true) {
+                    if (sendRaw?.invoke(buffer, capturedAt, capture) == true) {
                         halves.clear()
                         continue
                     }
                     val frame = if (sendRaw == null) buffer else halves.collect(buffer) ?: continue
-                    val packets = encoder.encode(frame)
+                    val codec = encoder ?: Opus.Encoder(payloadLimit).also { encoder = it }
+                    val packets = codec.encode(frame)
                     encodedPackets += packets.size
-                    packets.forEach { send(it, capturedAt) }
+                    packets.forEach { send(it, capturedAt, capture) }
                 }
             } finally {
-                encoder.release()
+                discardCapturedAudio()
             }
         } finally {
             val totals = "AudioRecord totals: recordedFrames=$recordedFrames encodedPackets=$encodedPackets"

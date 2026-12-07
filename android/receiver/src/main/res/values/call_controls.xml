@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- These new strings have English and Persian resources. Other locales use the English fallback. -->
-<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+<resources>
     <string name="r_call_held">On hold</string>
     <string name="r_call_waiting">Call waiting</string>
     <string name="r_call_hold">Hold call</string>

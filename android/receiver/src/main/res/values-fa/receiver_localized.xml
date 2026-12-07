@@ -161,4 +161,5 @@
     <string name="r_end_on_sender">این تماس را روی گوشی فرستنده رد کنید یا پایان دهید.</string>
     <string name="r_sms_read_partial">گوشی فرستنده نتوانست وضعیت خوانده‌شدن همهٔ پیام‌ها را به‌روز کند.</string>
     <string name="r_sms_read_unconfirmed">گوشی فرستنده به‌روزرسانی وضعیت خوانده‌شدن را تأیید نکرد.</string>
+    <string name="r_sending_connection_report">در حال ارسال گزارش آزمون…</string>
 </resources>

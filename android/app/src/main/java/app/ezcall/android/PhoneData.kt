@@ -80,8 +80,11 @@ internal class PhoneData(private val context: Context) {
                 }
             }
             if (smsTombstones && !end.optBoolean("moreSMS")) {
-                inbox.deletedIDs().chunked(100).forEach {
-                    result.add(packet("sms_deleted_batch", id).put("ids", JSONArray(it)))
+                inbox.deletions().chunked(100).forEach { deletions ->
+                    val batch = packet("sms_deleted_batch", id).put("ids", JSONArray(deletions.map { it.id }))
+                    val rows = deletions.filter { it.row != null }.map { it.packet() }
+                    if (rows.isNotEmpty()) batch.put("rows", JSONArray(rows))
+                    result.add(batch)
                 }
             }
         }

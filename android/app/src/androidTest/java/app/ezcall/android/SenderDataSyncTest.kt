@@ -108,7 +108,14 @@ class SenderDataSyncTest {
             assertEquals(100, rows(sync("500")).size)
             assertFalse(rows(sync(null)).any { it.has("disposition") })
 
-            val deleted = (1..105).map { SenderSmsInbox.Deletion(it.toString(16).padStart(64, '0')) }
+            val deletedIDs = (1..105).map { it.toString(16).padStart(64, '0') }
+            val deleted = deletedIDs.mapIndexed { index, id ->
+                when (index) {
+                    0 -> SenderSmsInbox.Deletion(id, id, 11)
+                    1 -> SenderSmsInbox.Deletion(id, deletedIDs.first(), 12)
+                    else -> SenderSmsInbox.Deletion(id)
+                }
+            }
             SenderSmsInbox(context).rememberDeletions(deleted)
             fun tombstones(since: SmsCursor?, sharing: Boolean, capable: Boolean) =
                 phone.snapshot("fixture", since, null, smsWorkflow = false, sharing = sharing to false,
@@ -119,6 +126,14 @@ class SenderDataSyncTest {
             val batches = tombstones(null, sharing = true, capable = true)
             assertEquals(listOf(100, 5), batches.map { it.getJSONArray("ids").length() })
             assertTrue(batches.all { it.getString("id") == "fixture" })
+            val receipts = batches.flatMap { batch ->
+                val items = batch.optJSONArray("rows")
+                (0 until (items?.length() ?: 0)).map { items!!.getJSONObject(it) }
+            }.associateBy { it.getString("id") }
+            assertEquals(2, receipts.size)
+            assertEquals(11L, receipts.getValue(deletedIDs[0]).getLong("row"))
+            assertEquals(12L, receipts.getValue(deletedIDs[1]).getLong("row"))
+            assertEquals(deletedIDs[0], receipts.getValue(deletedIDs[1]).getString("legacy"))
         } finally {
             target.deleteSharedPreferences("$prefix-sharing")
             target.deleteSharedPreferences("$prefix-sms_deletion_receipts")

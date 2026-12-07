@@ -26,7 +26,8 @@ internal data class ReceivedSms(val id: String, val address: String, val body: S
             date in (copy.date - 1_000)..(copy.date + 60_000)
 }
 internal data class ReceivedContact(val id: String, val name: String, val numbers: List<String>,
-                                    val contactKey: String? = null, val revision: String? = null) {
+                                    val contactKey: String? = null, val revision: String? = null,
+                                    val deviceFavorite: Boolean? = null) {
     val favoriteKey get() = contactKey ?: id
 }
 
@@ -34,7 +35,8 @@ internal fun retainContactFavorites(previous: List<ReceivedContact>, next: List<
                                     favorites: Set<String>): Set<String> {
     if (favorites.isEmpty()) return favorites
     val legacy = previous.filter { it.contactKey == null && it.id in favorites }.associateBy { it.id }
-    return next.mapNotNullTo(mutableSetOf()) { contact ->
+    val local = favorites.filterTo(mutableSetOf()) { it.startsWith(DEVICE_CONTACT_PREFIX) }
+    return next.mapNotNullTo(local) { contact ->
         val former = legacy[contact.id]
         contact.favoriteKey.takeIf { it in favorites ||
             former?.name == contact.name && former.numbers.toSet() == contact.numbers.toSet() }
@@ -104,6 +106,29 @@ internal fun mergeSms(latest: Collection<ReceivedSms>, earlier: Collection<Recei
 
 private val smsDigest = Regex("[a-f0-9]{64}")
 
+internal data class SmsDeletionReceipt(val id: String, val row: Long, val legacy: String?) {
+    fun matches(sms: ReceivedSms): Boolean =
+        (id == sms.id || legacy == sms.id) && (sms.row == null || row == sms.row)
+}
+
+internal fun JSONObject.smsDeletionReceipts(limit: Int): List<SmsDeletionReceipt>? {
+    if (!has("rows")) return emptyList()
+    val rows = optJSONArray("rows") ?: return null
+    if (rows.length() > limit) return null
+    return (0 until rows.length()).map { index ->
+        val item = rows.optJSONObject(index) ?: return null
+        val id = (item.opt("id") as? String)?.takeIf(smsDigest::matches) ?: return null
+        val row = when (val value = item.opt("row")) {
+            is Int -> value.toLong()
+            is Long -> value
+            else -> return null
+        }
+        val legacy = (item.opt("legacy") as? String)?.takeIf(smsDigest::matches)
+        if (row <= 0 || !item.isNull("legacy") && legacy == null) return null
+        SmsDeletionReceipt(id, row, legacy)
+    }
+}
+
 internal fun JSONObject.smsDeletionIDs(): Set<String>? {
     val rows = optJSONArray("ids") ?: return null
     if (rows.length() !in 1..100) return null
@@ -131,6 +156,14 @@ internal data class ReceiverData(
     val deviceContacts: List<ReceivedContact> = emptyList(),
 ) {
     val directory: List<ReceivedContact> get() = contacts + deviceContacts
+
+    fun isFavorite(contact: ReceivedContact) = contact.deviceFavorite ?: (contact.favoriteKey in favoriteContacts)
+
+    fun withDeviceContacts(contacts: List<ReceivedContact>): ReceiverData {
+        val migrated = contacts.filter { it.deviceFavorite != null }.mapTo(mutableSetOf()) { it.id }
+        return copy(deviceContacts = contacts, favoriteContacts = favoriteContacts - migrated)
+    }
+
     val recentCalls: List<ReceivedCall> by lazy {
         val remaining = calls.toMutableList()
         for (history in importedCalls) {
@@ -155,7 +188,7 @@ internal data class ReceiverData(
         }
         if (contacts == false) {
             retained = retained.copy(contacts = emptyList(), contactsVersion = null,
-                favoriteContacts = favoriteContacts.intersect(deviceContacts.map { it.favoriteKey }.toSet()))
+                favoriteContacts = favoriteContacts.filterTo(mutableSetOf()) { it.startsWith(DEVICE_CONTACT_PREFIX) })
         }
         return retained
     }
@@ -168,21 +201,63 @@ internal data class ReceiverData(
         } else retained
     }
 
-    fun closeCallHistory(active: String): ReceiverData {
-        if (calls.none { it.id != active && it.state != "ended" }) return this
-        return copy(calls = calls.map { if (it.id == active || it.state == "ended") it else it.copy(state = "ended") })
+    fun closeCallHistory(active: String = "", matching: String? = null): ReceiverData {
+        fun shouldClose(call: ReceivedCall) =
+            call.state != "ended" && call.id != active && (matching == null || call.id == matching)
+        if (calls.none(::shouldClose)) return this
+        return copy(calls = calls.map { if (shouldClose(it)) it.copy(state = "ended") else it })
     }
 
-    fun deletingSms(ids: Set<String>): ReceiverData {
-        if (ids.isEmpty() || ids.all { it in smsLocal.deleted }) return this
-        return copy(messages = messages.filterNot { it.id in ids }, smsLocal = smsLocal.deleting(ids))
+    fun deletingSms(ids: Set<String>, receipts: Collection<SmsDeletionReceipt> = emptyList()): ReceiverData {
+        if (ids.isEmpty()) return this
+        val exact = (ids - smsLocal.deletedRows.keys).toMutableSet()
+        val cached = messages.associateBy { it.id }
+        val qualified = smsLocal.deletedRows.toMutableMap()
+        fun recordRow(id: String, row: Long) {
+            qualified[id] = qualified[id].orEmpty() + row
+        }
+        for (receipt in receipts) {
+            if (receipt.id !in ids) continue
+            if (receipt.legacy == receipt.id || cached[receipt.id]?.row?.let { it != receipt.row } == true ||
+                receipt.id in qualified) {
+                exact.remove(receipt.id)
+                recordRow(receipt.id, receipt.row)
+            }
+            if (receipt.legacy != null && receipt.legacy != receipt.id) recordRow(receipt.legacy, receipt.row)
+        }
+        val local = smsLocal.deleting(exact).copy(deletedRows = qualified)
+        val removed = messages.filter(local::isDeleted).mapTo(mutableSetOf()) { it.id }
+        if (removed.isEmpty() && local == smsLocal) return this
+        return copy(messages = messages.filterNot(local::isDeleted), smsLocal = local.copy(
+            read = local.read - removed, pending = local.pending - removed, starred = local.starred - removed))
     }
 
     fun mergeSmsPage(messages: Collection<ReceivedSms>, cursor: SmsCursor?): ReceiverData {
-        val merged = mergeSms(messages.filterNot { it.id in smsLocal.deleted }, this.messages, keepHistory = true)
+        val incoming = messages.filterNot(smsLocal::isDeleted)
+        val aliases = this.messages.filter { it.row != null && it.id in smsLocal.deletedRows }.associateBy { it.row }
+        val replaced = mutableMapOf<String, ReceivedSms>()
+        val updated = incoming.map { sms ->
+            val old = aliases[sms.row]
+            if (old == null || old.id == sms.id || old.date != sms.date || old.address != sms.address ||
+                old.body != sms.body || old.direction != sms.direction) sms
+            else {
+                replaced[old.id] = sms
+                sms.copy(confirmedRequest = sms.confirmedRequest ?: old.confirmedRequest, read = sms.read ?: old.read)
+            }
+        }
+        val merged = mergeSms(updated, this.messages.filterNot { it.id in replaced || smsLocal.isDeleted(it) }, keepHistory = true)
+        var local = smsLocal
+        for ((old, replacement) in replaced) {
+            val id = replacement.id
+            val read = local.read[old]?.takeIf { id !in local.read }?.let { mapOf(id to it) }.orEmpty()
+            local = local.copy(read = (local.read - old) + read,
+                pending = if (old in local.pending) local.pending - old + id else local.pending,
+                starred = if (old in local.starred) local.starred - old + id else local.starred)
+        }
         val keepAll = cursor != null || smsWorkflow
         val provisional = merged.asReversed().filter { it.direction == "out" && it.id.startsWith("sent:") }
-        if (provisional.isEmpty()) return copy(messages = if (keepAll) merged else merged.take(100), smsCursor = cursor)
+        if (provisional.isEmpty()) return copy(messages = if (keepAll) merged else merged.take(100),
+            smsCursor = cursor, smsLocal = local)
 
         val copiesByID = mutableMapOf<String, String>()
         val matchedRequests = mutableMapOf<String, String>()
@@ -201,9 +276,9 @@ internal data class ReceiverData(
         val reconciled = merged.filterNot { it.id in copiesByID }.map { sms ->
             matchedRequests[sms.id]?.let { sms.copy(confirmedRequest = it) } ?: sms
         }
-        val starred = smsLocal.starred.mapTo(mutableSetOf()) { copiesByID[it] ?: it }
+        val starred = local.starred.mapTo(mutableSetOf()) { copiesByID[it] ?: it }
         return copy(messages = if (keepAll) reconciled else reconciled.take(100), smsCursor = cursor,
-            smsLocal = smsLocal.copy(starred = starred))
+            smsLocal = local.copy(starred = starred))
     }
 
     private val contactNames by lazy {
@@ -270,6 +345,12 @@ internal class ReceiverVault(private val context: Context) {
     private var unreadable = false
     private var generation: String? = null
 
+    private fun JSONObject.storedFavoriteContacts(): Set<String> =
+        optJSONArray("favoriteContacts")?.let { favorites ->
+            (0 until minOf(favorites.length(), 5_000 + DEVICE_CONTACT_LIMIT))
+                .mapNotNull { (favorites.opt(it) as? String)?.take(128) }.toSet()
+        }.orEmpty()
+
     fun load(): ReceiverData = try {
         generation = null
         runCatching { removePreparedSyncs() }
@@ -279,6 +360,9 @@ internal class ReceiverVault(private val context: Context) {
             runCatching { JSONObject(callJournal.readFully().toString(Charsets.UTF_8)) }.getOrNull()
                 ?.takeIf { it.optString("generation") == current }
         }
+        val favorites = value.storedFavoriteContacts()
+        val deviceStore = DeviceContactsStore(context)
+        val deviceContacts = runCatching { deviceStore.migrateFavorites(favorites) }.getOrElse { deviceStore.loadOrEmpty() }
         ReceiverData(
             (journal?.optJSONArray("calls") ?: value.getJSONArray("calls")).read(100) { it.call(saved = true) },
             value.getJSONArray("messages").let { it.read(it.length()) { row ->
@@ -287,12 +371,9 @@ internal class ReceiverVault(private val context: Context) {
             value.getJSONArray("contacts").read(5_000, JSONObject::contact), value.optString("country"),
             (value.opt("smsCursor") as? String)?.let(SmsCursor::decode), value.opt("contactsVersion") as? String,
             value.optBoolean("smsWorkflow"), SmsLocal.decode(value.optJSONObject("smsLocal")),
-            value.optJSONArray("favoriteContacts")?.let { favorites ->
-                (0 until minOf(favorites.length(), 5_000)).mapNotNull { (favorites.opt(it) as? String)?.take(128) }.toSet()
-            }.orEmpty(), value.optJSONArray("importedCalls")?.read(CALL_HISTORY_LIMIT) { it.call(saved = true) }.orEmpty(),
-            value.optBoolean("smsImportComplete"), value.opt("callHistoryVersion") as? String,
-            DeviceContactsStore(context).loadOrEmpty()
-        ).withoutRevokedData(revokedData())
+            favorites, value.optJSONArray("importedCalls")?.read(CALL_HISTORY_LIMIT) { it.call(saved = true) }.orEmpty(),
+            value.optBoolean("smsImportComplete"), value.opt("callHistoryVersion") as? String
+        ).withDeviceContacts(deviceContacts).withoutRevokedData(revokedData())
     } catch (_: java.io.FileNotFoundException) {
         // A missing file is a new installation. A present but inaccessible file must survive.
         unreadable = file.baseFile.exists()
@@ -405,6 +486,11 @@ internal class ReceiverVault(private val context: Context) {
     }
 
     fun clear() {
+        val legacyFavorites = runCatching { JSONObject(file.readFully().toString(Charsets.UTF_8)).storedFavoriteContacts() }
+            .getOrDefault(emptySet())
+        if (legacyFavorites.any { it.startsWith(DEVICE_CONTACT_PREFIX) }) {
+            DeviceContactsStore(context).migrateFavorites(legacyFavorites)
+        }
         removePreparedSyncs()
         for (destination in listOf(callJournal, file)) {
             destination.delete()

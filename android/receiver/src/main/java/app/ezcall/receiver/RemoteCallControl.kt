@@ -8,6 +8,9 @@ internal data class RemoteCallControl(val owner: String, val hold: Boolean, val 
 internal fun ReceivedCall.acceptsAudio() = state in setOf("active", "dialing") &&
     controlOffered != false && control?.owned != false
 
+internal fun ReceivedCall.waitsForAnswerAudio(action: String?) = action == "call_answer" && state == "ringing" &&
+    controlOffered != false && control?.owner != "other"
+
 internal fun ReceivedCall.allowsTone(managedControls: Boolean, legacyAudioReady: Boolean): Boolean =
     state == "active" && !simulated && controlOffered != false &&
         (control?.let { managedControls && it.owned } ?: legacyAudioReady)

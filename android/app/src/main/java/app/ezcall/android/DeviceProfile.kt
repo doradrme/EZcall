@@ -71,7 +71,8 @@ internal object DeviceProfile {
 
     /** Profile, journal summary and recent events as one JSON object. [component] is the call audio component's text. */
     fun probe(context: Context, component: String?): String {
-        val entries = ConnectionJournal.entries(context)
+        val allEntries = ConnectionJournal.entries(context)
+        val entries = allEntries.filter { it.code != ConnectionJournal.Code.AUDIO_EVIDENCE }
         val stats = ConnectionJournal.summarize(entries)
         return json(linkedMapOf(
             "schema" to SCHEMA,
@@ -79,19 +80,24 @@ internal object DeviceProfile {
             "profile" to collect(context, component),
             "journal" to summary(stats),
             "recent_events" to entries.takeLast(40).map { ConnectionJournal.encode(it).replace('\t', ' ') },
-            "call_audio_component" to component
+            "call_audio_component" to component,
+            "audio_attempts" to ConnectionJournal.reportAudioAttempts(allEntries, allEntries.firstOrNull()?.at)
         ))
     }
 
     /** The cloud report uses diagnostic fields and event codes without raw log lines or local timestamps. */
     fun cloudReport(context: Context): ByteArray {
-        val entries = ConnectionJournal.entries(context)
+        val allEntries = ConnectionJournal.entries(context)
+        val entries = allEntries.filter { it.code != ConnectionJournal.Code.AUDIO_EVIDENCE }
         val component = runCatching { CallAudio.Setup.diagnostics(context) }.getOrNull()
         val relay = RelayState.current
         val receivers = runCatching { PairedReceivers(context).records() }.getOrNull()
         val journal = summary(ConnectionJournal.summarize(entries)) -
             listOf("since", "drop_reasons", "audio_failures")
-        return json(linkedMapOf(
+        val since = allEntries.firstOrNull()?.at
+        val events = ConnectionJournal.reportEvents(entries, since)
+        val audio = ConnectionJournal.reportEvents(entries.filter { it.code in ConnectionJournal.audioCodes }, since)
+        val report = linkedMapOf(
             "schema" to SCHEMA,
             "profile" to (collect(context, component, forUpload = true) + ("relay" to linkedMapOf(
                 "running" to relay.running, "connected" to relay.connected,
@@ -100,8 +106,35 @@ internal object DeviceProfile {
                 "nearby_permission" to RelayService.hasBluetoothPermissions(context)
             ))),
             "journal" to journal,
-            "recent_events" to entries.takeLast(40).map { it.code.name }
-        )).toByteArray(Charsets.UTF_8)
+            "recent_events" to entries.takeLast(40).map { it.code.name },
+            "event_details" to events,
+            "audio_details" to audio
+        )
+        AudioDiagnostics.component(component)?.let { report["audio_component"] = it }
+        val attempts = ConnectionJournal.reportAudioAttempts(allEntries, since)
+        if (attempts.isNotEmpty()) report["audio_attempts"] = attempts
+        return encodeCloudReport(report, events, audio)
+    }
+
+    internal fun encodeCloudReport(report: Map<String, Any?>, events: List<Map<String, Any>>,
+                                   audio: List<Map<String, Any>>): ByteArray {
+        fun encode(fields: Map<String, Any?>) = json(fields).toByteArray(Charsets.UTF_8)
+        val body = encode(report)
+        if (body.size <= 16 * 1024) return body
+        // Audio has its own timeline. Drop the copies from the general timeline first.
+        val fields = report.toMutableMap()
+        val general = events.filterNot { it["code"] in ConnectionJournal.audioCodeNames }
+        fields["event_details"] = general
+        var reduced = encode(fields)
+        for ((key, timeline) in listOf("event_details" to general, "audio_details" to audio)) {
+            var count = timeline.size
+            while (count > 0 && reduced.size > 16 * 1024) {
+                count /= 2
+                fields[key] = timeline.takeLast(count)
+                reduced = encode(fields)
+            }
+        }
+        return reduced
     }
 
     fun summary(summary: ConnectionJournal.Summary) = linkedMapOf(
@@ -172,6 +205,7 @@ internal object DeviceProfile {
                 "root_available" to runCatching { CallAudio.Setup.offersRoot() }.getOrNull(),
                 "shizuku_running" to runCatching { Shizuku.pingBinder() }.getOrNull(),
                 "shizuku_supported" to runCatching { Shizuku.pingBinder() && ShizukuAudioLauncher.supported() }.getOrNull(),
+                "shizuku_authorized" to ShizukuAudioLauncher.authorized(),
                 "interceptable" to intercept,
                 "remembered_route" to when (rememberedRoute) {
                     true -> "normal"; false -> "redirect"; null -> null

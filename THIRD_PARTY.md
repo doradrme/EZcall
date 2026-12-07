@@ -10,7 +10,7 @@ The MIT license covers original ezcall code. Dependencies retain their upstream 
 | Material Components for Android | Android user interface | [Material Components](https://github.com/material-components/material-components-android/blob/master/LICENSE) |
 | AndroidX CameraX | Receiver camera preview and live QR scanning | [AndroidX license](https://android.googlesource.com/platform/frameworks/support/+/refs/heads/androidx-main/LICENSE.txt) |
 | ZXing core | Pairing QR | [ZXing](https://github.com/zxing/zxing/blob/master/LICENSE) |
-| LibADB Android | Optional on-device Wireless debugging setup | [LibADB 3.1.1 license and notices](https://github.com/MuntashirAkon/libadb-android/tree/3.1.1) |
+| LibADB Android | Optional on-device Wireless debugging setup, including an adapted pairing client with socket cancellation | [LibADB 3.1.1 license and notices](https://github.com/MuntashirAkon/libadb-android/tree/3.1.1) · [Bundled Apache 2.0 license for the adapted client](android/app/src/main/assets/licenses/libadb-android-Apache-2.0.txt) |
 | Shizuku API | Optional call audio setup through Shizuku | [Shizuku API licenses and notices](https://github.com/RikkaApps/Shizuku-API) |
 | Shizuku app icon | Identifies Shizuku in its setup guide | [RikkaApps Shizuku artwork terms](https://github.com/RikkaApps/Shizuku#license) |
 | GitHub mark | Identifies GitHub APK downloads | [Primer Octicons](https://github.com/primer/octicons/blob/main/icons/mark-github-24.svg) · [GitHub brand guidelines](https://brand.github.com/foundations/logo) |

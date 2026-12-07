@@ -11,6 +11,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.widget.doAfterTextChanged
 import com.google.android.material.R as MaterialR
 import app.ezcall.android.ModalSheetBuilder
+import app.ezcall.android.ModalSheetDialog
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
@@ -63,7 +64,7 @@ internal fun Context.contactField(label: String, type: Int) =
         addView(TextInputEditText(context).apply { inputType = type })
     }
 
-internal fun AppCompatActivity.editReceiverContact(contact: ReceivedContact?) {
+internal fun AppCompatActivity.editReceiverContact(contact: ReceivedContact?): ModalSheetDialog {
     val name = contactField(getString(R.string.r_contact_name), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
     name.editText?.setText(contact?.name.orEmpty())
     val phones = contactField(getString(R.string.r_contact_numbers), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE)
@@ -122,4 +123,5 @@ internal fun AppCompatActivity.editReceiverContact(contact: ReceivedContact?) {
         }
     }
     dialog.show()
+    return dialog
 }

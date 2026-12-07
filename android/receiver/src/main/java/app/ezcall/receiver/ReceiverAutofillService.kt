@@ -115,7 +115,7 @@ internal fun ReceiverData.recentOtpSuggestions(now: Long): Sequence<OtpSuggestio
         .mapNotNull { message ->
             val otp = relayOtp(message, now) ?: return@mapNotNull null
             val sender = conversationKey(message.address, country)
-            if (message.id in smsLocal.deleted || sender in smsLocal.blocked) return@mapNotNull null
+            if (smsLocal.isDeleted(message) || sender in smsLocal.blocked) return@mapNotNull null
             val source = otp.domain?.let { "domain:$it" } ?: "sender:$sender"
             OtpSuggestion(message, otp, source)
         }.distinctBy { it.source }

@@ -161,4 +161,5 @@
     <string name="r_end_on_sender">Decline or end this call on the sending phone.</string>
     <string name="r_sms_read_partial">The sending phone could not update the read status of every message.</string>
     <string name="r_sms_read_unconfirmed">The sending phone did not confirm the read status update.</string>
+    <string name="r_sending_connection_report">Sending test report…</string>
 </resources>
