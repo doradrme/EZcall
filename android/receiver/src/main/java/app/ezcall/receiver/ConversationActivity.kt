@@ -310,7 +310,7 @@ internal class ConversationActivity : AppCompatActivity() {
         val id = intent.getStringExtra("messageID")
         val sms = state.data.messages.firstOrNull { it.id == id } ?: return
         if (conversationKey(sms.address, state.data.country) in state.data.smsLocal.blocked) return
-        smsCode(sms.body)?.let { copySms(it, sensitive = true) }
+        smsCopyCode(sms.body)?.let { copySms(it, sensitive = true) }
     }
 
     override fun onStop() { state.listeners.remove(::render); super.onStop() }
@@ -484,6 +484,9 @@ internal class ConversationActivity : AppCompatActivity() {
     private fun showThreadActions() {
         val actions = mutableListOf<Pair<Int, () -> Unit>>()
         address?.let { destination ->
+            receiverDialNumber(destination)?.let { number ->
+                actions += R.string.r_call to { startActivity(ReceiverActivity.dialIntent(this, number, contactName)) }
+            }
             val key = conversationKey(destination, state.data.country)
             val local = state.data.smsLocal
             val ids = state.data.messages.filter { conversationKey(it.address, state.data.country) == key }
@@ -509,7 +512,7 @@ internal class ConversationActivity : AppCompatActivity() {
     private fun showMessageActions(sms: ReceivedSms) {
         val local = state.data.smsLocal
         val actions = mutableListOf<Pair<Int, () -> Unit>>()
-        actions += android.R.string.copy to { copySms(sms.body, sensitive = smsCode(sms.body) != null) }
+        actions += android.R.string.copy to { copySms(sms.body, sensitive = smsCopyCode(sms.body) != null) }
         actions += R.string.sms_forward to {
             startActivity(android.content.Intent(this, ConversationActivity::class.java).putExtra("draft", sms.body))
         }
@@ -530,7 +533,9 @@ internal class ConversationActivity : AppCompatActivity() {
             }
             actions += R.string.sms_delete to { confirmSmsDeletion(setOf(sms.id)) }
         }
-        chooseSmsAction(R.string.sms_options, actions)
+        chooseSmsAction(R.string.sms_options, actions.map { (label, action) ->
+            label to { if (sms.id !in state.data.smsLocal.deleted) action() }
+        })
     }
 
     private fun chooseReaction(sms: ReceivedSms) {
@@ -563,7 +568,7 @@ internal class ConversationActivity : AppCompatActivity() {
         val text = messages.joinToString("\n\n") { it.body }
         val actions = mutableListOf<Pair<Int, () -> Unit>>()
         if (messages.isNotEmpty()) {
-            actions += android.R.string.copy to { copySms(text, messages.any { smsCode(it.body) != null }); exitMessageSelection() }
+            actions += android.R.string.copy to { copySms(text, messages.any { smsCopyCode(it.body) != null }); exitMessageSelection() }
             actions += R.string.sms_forward to {
                 startActivity(android.content.Intent(this, ConversationActivity::class.java).putExtra("draft", text))
                 exitMessageSelection()
@@ -573,7 +578,9 @@ internal class ConversationActivity : AppCompatActivity() {
             actions += R.string.sms_delete to { confirmSmsDeletion(ids, ::exitMessageSelection) }
         }
         actions += R.string.sms_done to ::exitMessageSelection
-        chooseSmsAction(R.string.sms_manage_selected, actions)
+        chooseSmsAction(R.string.sms_manage_selected, actions.map { (label, action) ->
+            label to { if (label == R.string.sms_done || ids.none { it in state.data.smsLocal.deleted }) action() }
+        })
     }
 
     private fun chooseSmsFolder(key: String) {
@@ -662,6 +669,9 @@ internal class ConversationActivity : AppCompatActivity() {
 
     private fun render() {
         if (!state.paired) { finish(); return }
+        val deleted = state.data.smsLocal.deleted
+        if (requestedMessage in deleted) requestedMessage = null
+        if (selectedMessages.removeAll(deleted) && selectedMessages.isEmpty()) selectingMessages = false
         submittedScheduleBody?.takeIf { !state.scheduleBusy }?.let { body ->
             val result = state.scheduleCreated
             if (result == true && composer.text?.toString() == body) composer.text?.clear()
@@ -702,7 +712,7 @@ internal class ConversationActivity : AppCompatActivity() {
             !state.canSendSms -> R.string.r_sms_needs_permission
             target != null && smsRecipient(target) == null -> R.string.r_read_only_sender
             state.pendingSms -> R.string.r_sending
-            else -> 0
+            else -> state.smsReadIssue
         }
         availability.visibility = if (reason == 0) View.GONE else View.VISIBLE
         if (reason != 0 && availability.text != getString(reason)) availability.setText(reason)
@@ -848,7 +858,7 @@ internal class ConversationActivity : AppCompatActivity() {
                     setPadding(dp(8), dp(3), dp(8), dp(3))
                 }, LinearLayout.LayoutParams(-2, -2))
             }
-            smsCode(sms.body)?.takeIf { sms.direction == "in" && !selectingMessages }?.let { code ->
+            smsCopyCode(sms.body)?.takeIf { sms.direction == "in" && !selectingMessages }?.let { code ->
                 box.addView(MaterialButton(this, null, M.attr.materialButtonOutlinedStyle).apply {
                     setText(R.string.sms_copy_code)
                     isAllCaps = false

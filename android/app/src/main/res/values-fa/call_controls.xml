@@ -17,6 +17,8 @@
     <string name="s_native_phone">صدای گوشی</string>
     <string name="s_native_sim">انتخاب سیم‌کارت</string>
     <string name="s_native_number">شمارهٔ تلفن</string>
+    <string name="s_native_delete_digit">پاک کردن رقم</string>
+    <string name="s_native_dial_zero">۰. برای علامت مثبت نگه دارید.</string>
     <string name="s_native_place">تماس</string>
     <string name="s_native_invalid">شمارهٔ تلفن معتبری وارد کنید.</string>
     <string name="s_native_failed">برقراری تماس ممکن نشد.</string>

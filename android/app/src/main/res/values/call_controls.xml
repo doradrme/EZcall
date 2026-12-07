@@ -18,6 +18,8 @@
     <string name="s_native_phone">Handset audio</string>
     <string name="s_native_sim">Choose SIM</string>
     <string name="s_native_number">Phone number</string>
+    <string name="s_native_delete_digit">Delete digit</string>
+    <string name="s_native_dial_zero">0. Touch and hold for plus.</string>
     <string name="s_native_place">Call</string>
     <string name="s_native_invalid">Enter a valid phone number.</string>
     <string name="s_native_failed">Couldn’t place the call.</string>

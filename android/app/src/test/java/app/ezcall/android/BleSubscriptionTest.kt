@@ -7,6 +7,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BleSubscriptionTest {
+    @Test fun affectedA17FirmwareKeepsBleDiscoveryDuringCallAudio() {
+        assertFalse(pauseBleDiscoveryForAudio("SM-A175F", "A175FXXU7DZJ7"))
+        assertTrue(pauseBleDiscoveryForAudio("SM-A175F", "A175FXXU8"))
+        assertTrue(pauseBleDiscoveryForAudio("SM-A055F", "A175FXXU7DZJ7"))
+    }
+
     @Test fun audioRequiresBothSubscriptionAndAUsableMtu() {
         assertFalse(bleAudioAvailable(subscribed = true, mtu = 23))
         assertFalse(bleAudioAvailable(subscribed = false, mtu = 293))

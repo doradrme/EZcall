@@ -52,6 +52,16 @@ class CallAudioTest {
         assertTrue(supportsPstnCallAudio(33))
     }
 
+    @Test fun onlyAndroid14AndLaterAllowHandsetAudioIsolation() {
+        assertFalse(supportsHandsetAudioIsolation(32))
+        assertFalse(supportsHandsetAudioIsolation(33))
+        assertTrue(supportsHandsetAudioIsolation(34))
+        val android13 = CallAudioRoute.initial("call", normalOnly = !supportsHandsetAudioIsolation(33),
+            trial = null, "other", "other", rememberedNormal = false)
+        assertTrue(android13.normal)
+        assertNull(android13.alternate())
+    }
+
     @Test fun galaxyA05AutomaticKeepsNormalOnTheReportedFirmwareButAllowsTheRedirectTrial() {
         val automatic = CallAudioRoute.initial("call", false, null, "SM-A055F", "A055FXXUJDZJ1")
         assertTrue(automatic.normal)
@@ -70,6 +80,18 @@ class CallAudioTest {
         assertEquals(automatic.callId, alternate.callId)
         assertFalse(alternate.normal)
         assertNull(alternate.alternate())
+    }
+
+    @Test fun galaxyA57KeepsHandsetMicStateOnlyDuringTheNormalTrialOnTheReportedFirmware() {
+        val model = "SM-A576B"
+        val build = "A576BXXU1AZC2_OJM1AZC2"
+        assertTrue(CallAudioRoute.keepsHandsetMicState(model, build, redirect = false, guidedTrial = true))
+        assertFalse(CallAudioRoute.keepsHandsetMicState(model, build, redirect = false, guidedTrial = false))
+        assertFalse(CallAudioRoute.keepsHandsetMicState(model, build, redirect = true, guidedTrial = true))
+        assertFalse(CallAudioRoute.keepsHandsetMicState(model, "other", redirect = false, guidedTrial = true))
+        assertFalse(CallAudioRoute.keepsHandsetMicState("other", build, redirect = false, guidedTrial = true))
+        assertTrue(CallAudioRoute.keepsHandsetMicState("SM-A055F", "A055FXXUJDZJ1",
+            redirect = false, guidedTrial = false))
     }
 
     @Test fun automaticReusesRedirectAndCanFallBackToNormalOnlyOnce() {
@@ -345,6 +367,35 @@ class CallAudioTest {
         assertArrayEquals(byteArrayOf(2), uplink.poll(queue, now))
         assertArrayEquals(byteArrayOf(3), uplink.poll(queue, now))
         assertArrayEquals(byteArrayOf(4), uplink.poll(queue, now))
+    }
+
+    @Test fun batchedDecoderOutputFillsTheUplinkReserveByAudioDuration() {
+        val decoderFrames = AudioBridge.UplinkFrames()
+        val uplink = AudioBridge.UplinkPcm()
+        val first = ByteArray(AudioBridge.FRAME_BYTES) { 1 }
+        val second = ByteArray(AudioBridge.FRAME_BYTES) { 2 }
+        val third = ByteArray(AudioBridge.FRAME_BYTES) { 3 }
+        val half = AudioBridge.FRAME_BYTES / 2
+        assertTrue(decoderFrames.append(first.copyOf(half), 980L, 980L).isEmpty())
+
+        val batch = decoderFrames.append(first.copyOfRange(half, first.size) + second + third, 1_000L, 1_000L)
+        val queue = ArrayDeque(batch.map { AudioBridge.QueuedPcm(it, 1_000L) })
+        assertArrayEquals(first, uplink.poll(queue, 1_000L))
+        assertArrayEquals(second, uplink.poll(queue, 1_020L))
+        assertArrayEquals(third, uplink.poll(queue, 1_040L))
+        assertTrue(queue.isEmpty())
+    }
+
+    @Test fun uplinkDoesNotMixAnExpiredOrClearedDecoderTailIntoNewAudio() {
+        val decoderFrames = AudioBridge.UplinkFrames()
+        val frame = ByteArray(AudioBridge.FRAME_BYTES) { 2 }
+        val tail = ByteArray(AudioBridge.FRAME_BYTES / 2) { 1 }
+
+        assertTrue(decoderFrames.append(tail, 1_000L, 1_000L).isEmpty())
+        assertArrayEquals(frame, decoderFrames.append(frame, 1_100L, 1_100L).single())
+        assertTrue(decoderFrames.append(tail, 1_120L, 1_120L).isEmpty())
+        decoderFrames.clear()
+        assertArrayEquals(frame, decoderFrames.append(frame, 1_140L, 1_140L).single())
     }
 
     @Test fun wifiUplinkPlaysBatchedFramesInOrderWithABoundedQueue() {

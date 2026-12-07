@@ -56,7 +56,12 @@ internal object LocalAdb {
      * Runs one shell command and returns its output. Wireless debugging must be on. The command is sent only after
      * [AdbIdentity] proves the connection reached this phone's adbd; otherwise this throws [AdbIdentity.Unverified].
      */
-    fun shell(context: Context, command: String, connectPort: Int? = null): String {
+    fun shell(context: Context, command: String, connectPort: Int? = null): String =
+        withConnection(context, connectPort) { exec(it, command) }
+
+    fun verifyPort(context: Context, connectPort: Int) = withConnection(context, connectPort) { }
+
+    private fun <T> withConnection(context: Context, connectPort: Int?, action: (Connection) -> T): T {
         require(connectPort == null || connectPort in 1024..65535)
         val preferences = context.getSharedPreferences("wireless_debugging", Context.MODE_PRIVATE)
         val remembered = preferences.getInt(LAST_PORT, 0).takeIf { it in 1024..65535 }
@@ -64,7 +69,7 @@ internal object LocalAdb {
             val previous = runCatching { verifiedConnection(context, remembered) }.getOrNull()
             if (previous != null) return previous.use {
                 Log.i(TAG, "Verified Wireless debugging using the saved port")
-                exec(it, command)
+                action(it)
             }
             preferences.edit().remove(LAST_PORT).apply()
         }
@@ -72,7 +77,7 @@ internal object LocalAdb {
         return verifiedConnection(context, port).use {
             preferences.edit().putInt(LAST_PORT, port).apply()
             Log.i(TAG, "Verified Wireless debugging using ${if (connectPort == null) "service discovery" else "a manual port"}")
-            exec(it, command)
+            action(it)
         }
     }
 
@@ -81,7 +86,12 @@ internal object LocalAdb {
         try {
             adb.setApi(Build.VERSION.SDK_INT)
             adb.setTimeout(8, TimeUnit.SECONDS)
-            if (!adb.connect("127.0.0.1", port)) throw IOException("Wireless debugging refused ezcall")
+            val connected = try {
+                adb.connect("127.0.0.1", port)
+            } catch (error: IOException) {
+                throw ConnectFailed(error)
+            }
+            if (!connected) throw ConnectFailed()
             val nonce = AdbIdentity.newNonce()
             // Android user ids are uid / 100000 (UserHandle.PER_USER_RANGE).
             exec(adb, AdbIdentity.command(context.packageName + AdbIdentity.AUTHORITY_SUFFIX, Process.myUid() / 100_000, nonce))
@@ -94,6 +104,7 @@ internal object LocalAdb {
     }
 
     class PortNotFound : IOException("Wireless debugging port not found")
+    class ConnectFailed(cause: IOException? = null) : IOException("Could not connect to Wireless debugging", cause)
 
     fun parseConnectPort(input: CharSequence): Int? {
         val digits = input.trim()

@@ -154,4 +154,12 @@
     <string name="r_handset_audio_warning">صدای تماس آماده نیست و ممکن است صدا را روی این گوشی نشنوید. برای مکالمه از گوشی اندرویدی فرستنده استفاده کنید.</string>
     <string name="r_default_call_sim_hint">سیم‌کارت پیش‌فرض تماس را در تنظیمات گوشی اندرویدی فرستنده انتخاب کنید.</string>
     <string name="r_receiver">گیرنده</string>
+    <string name="r_call_sim">سیم‌کارت تماس</string>
+    <string name="r_sim_always_ask">همیشه بپرس</string>
+    <string name="r_select_all_contacts">انتخاب همه</string>
+    <string name="r_deselect_all_contacts">لغو انتخاب همه</string>
+    <string name="r_end_on_sender">این تماس را روی گوشی فرستنده رد کنید یا پایان دهید.</string>
+    <string name="r_sms_read_partial">گوشی فرستنده نتوانست وضعیت خوانده‌شدن همهٔ پیام‌ها را به‌روز کند.</string>
+    <string name="r_sms_read_unconfirmed">گوشی فرستنده به‌روزرسانی وضعیت خوانده‌شدن را تأیید نکرد.</string>
+    <string name="r_sending_connection_report">در حال ارسال گزارش آزمون…</string>
 </resources>

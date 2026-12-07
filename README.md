@@ -8,18 +8,20 @@
 
 [<img src="docs/assets/readme/en-support.png" width="161" alt="Financial support">](https://ehsatn.github.io/EZcall/en.html#support) [<img src="docs/assets/readme/en-star.png" width="146" alt="Star ezcall on GitHub">](https://github.com/ehsatn/EZcall#start-of-content)
 
-With ezcall you can **make outgoing calls**, **answer incoming calls**, **send SMS** and **receive SMS** on the same iPhone or second Android phone, all using the Android Sender’s SIM. ezcall also syncs a copy of your Android contacts. The phones communicate over Bluetooth Low Energy. Linking and everyday use work without a server, account or Internet connection. Android runs a visible background relay that reconnects automatically after pairing. Support is optional and every relay feature is free.
+With ezcall you can **make outgoing calls**, **answer incoming calls**, **send SMS** and **receive SMS** on the same iPhone or second Android phone, all using the Android Sender’s SIM. ezcall also syncs a copy of your Android contacts. Pairing and local relay work over Bluetooth Low Energy without an account or internet access. Android runs a visible background relay that reconnects automatically after pairing. Support is optional and every relay feature is free.
 
-[download-sender]: https://github.com/ehsatn/EZcall/releases/download/android-0.1.64-0.1.43/ezcall-sender-0.1.64-release.apk
-[download-receiver]: https://github.com/ehsatn/EZcall/releases/download/android-0.1.64-0.1.43/ezcall-receiver-0.1.43-release.apk
+The EZcall server wakes a paired iPhone for incoming calls via Apple PushKit and receives technical connection reports you choose to send. All three apps can send a connection test report, and Android Sender can send a separate device report. Call audio, texts and contacts travel directly between your devices.
+
+[download-sender]: https://github.com/ehsatn/EZcall/releases/download/android-0.1.65-0.1.44/ezcall-sender-0.1.65-release.apk
+[download-receiver]: https://github.com/ehsatn/EZcall/releases/download/android-0.1.65-0.1.44/ezcall-receiver-0.1.44-release.apk
 [join-testflight]: https://testflight.apple.com/join/gRnJCZ5E
 
 ## Downloads
 
 | Device | Release file | Requirements |
 | --- | --- | --- |
-| Android with the SIM | [Sender 0.1.64 · APK][download-sender] | Android 8+, telephony and BLE peripheral advertising. Relayed SIM call audio requires Android 13+ and supported hardware. |
-| Second Android phone | [Receiver 0.1.43 · APK][download-receiver] | Android 10+ and BLE |
+| Android with the SIM | [Sender 0.1.65 · APK][download-sender] | Android 8+, telephony and BLE peripheral advertising. Relayed SIM call audio requires Android 13+ and supported hardware. |
+| Second Android phone | [Receiver 0.1.44 · APK][download-receiver] | Android 10+ and BLE |
 | iPhone | [Join EasyCall Relay on TestFlight][join-testflight] | iOS 16+ and the TestFlight app |
 
 Open the APK on the phone that will perform that role and follow Android’s installer prompts. Each component has its own version. The release includes SHA-256 checksums. Sender 0.1.9 changed its Android application ID. If upgrading from 0.1.8, pair the new Sender and repeat optional call-audio setup. [Release notes and checksums](https://github.com/ehsatn/EZcall/releases/latest)
@@ -34,7 +36,7 @@ Open the APK on the phone that will perform that role and follow Android’s ins
 
 With **Call control** enabled on Android, the receiving app can answer, decline and place calls on Android's SIM. On iPhone this uses the iOS call screen. After setting up call audio on Android over Wireless debugging, those calls play through the receiving phone. Phones that allow call audio injection also carry the receiving phone’s microphone to the caller. [Android setup](android/README.md#call-audio)
 
-The app uses its own calls, SMS and contacts views. Without call control, an incoming-call alert displays the Android call. With Call control enabled, calls handled by ezcall also appear in the iPhone’s Phone Recents and can be redialed through the paired Android. Android SMS appears in ezcall. Android may offer only a call-state alert if the caller number is unavailable. SMS history is limited to the latest 100 records. Contact sync is limited to 5,000 records. [Apple default calling apps](https://developer.apple.com/documentation/CallKit/Preparing-your-app-to-be-the-default-calling-app) · [Apple carrier messaging](https://developer.apple.com/documentation/telephonymessagingkit)
+The app uses its own calls, SMS and contacts views. Without call control, an incoming-call alert displays the Android call. With Call control enabled, calls handled by ezcall also appear in the iPhone’s Phone Recents and can be redialed through the paired Android. Android SMS appears in ezcall. Android may offer only a call-state alert if the caller number is unavailable. Current versions sync up to 5,000 SMS in pages of 100. Older versions without paged sync receive up to 100 recent messages. Contact sync is limited to 5,000 records. [Apple default calling apps](https://developer.apple.com/documentation/CallKit/Preparing-your-app-to-be-the-default-calling-app) · [Apple carrier messaging](https://developer.apple.com/documentation/telephonymessagingkit)
 
 ## Development
 
@@ -53,7 +55,7 @@ Google Play reviews access to SMS and call logs. Its published exceptions includ
 
 Android shows optional wallet addresses and a feedback link under **Support ezcall**. The iPhone app offers a review link for the public App Store release or a feedback link for the beta. [iOS review configuration](ios/README.md#reviews)
 
-iOS background delivery is subject to system Bluetooth restoration limits. After explicitly force-quitting ezcall on iPhone, reopen it to resume background delivery. When a relay is offline, recent SMS can be recovered with a sync. An incoming-call alert requires a connection while the call is ringing. [Apple restoration behavior](https://developer.apple.com/library/archive/qa/qa1962/_index.html)
+iOS background delivery is subject to system Bluetooth restoration limits. After explicitly force-quitting ezcall on iPhone, reopen it to resume background delivery. When a relay is offline, recent SMS can be recovered with a sync. If the Bluetooth connection drops, PushKit can wake the paired iPhone over the internet for an incoming call. [Apple restoration behavior](https://developer.apple.com/library/archive/qa/qa1962/_index.html)
 
 ## Build and contribute
 

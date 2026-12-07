@@ -4,6 +4,7 @@ import android.Manifest.permission
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -13,6 +14,9 @@ import android.telecom.PhoneAccountHandle
 import android.telecom.PhoneAccountSuggestion
 import android.telecom.TelecomManager
 import android.text.InputType
+import android.text.Spanned
+import android.text.style.RelativeSizeSpan
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
@@ -21,10 +25,16 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.view.ContextThemeWrapper
+import androidx.appcompat.widget.AppCompatEditText
+import androidx.core.content.res.ResourcesCompat
 import androidx.core.os.BundleCompat
+import androidx.core.text.buildSpannedString
 import androidx.core.view.ViewCompat
+import androidx.core.widget.doAfterTextChanged
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
+import com.google.android.material.R as MaterialR
 
 @SuppressLint("MissingPermission")
 internal class SenderDialerActivity : AppCompatActivity() {
@@ -42,7 +52,11 @@ internal class SenderDialerActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPaddingRelative(padding, padding, padding, padding)
         }
-        setContentView(ScrollView(this).apply { fitsSystemWindows = true; addView(screen) })
+        setContentView(ScrollView(this).apply {
+            fitsSystemWindows = true
+            isFillViewport = true
+            addView(screen)
+        })
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -104,7 +118,6 @@ internal class SenderDialerActivity : AppCompatActivity() {
                 }
                 return
             }
-            text(getString(R.string.s_native_calls), heading = true)
             dialer()
         }
         if (calls.isNotEmpty()) {
@@ -136,44 +149,168 @@ internal class SenderDialerActivity : AppCompatActivity() {
     }
 
     private fun dialer() {
-        val input = EditText(this).apply {
+        val dialerFont = ResourcesCompat.getFont(this, R.font.vazirmatn)
+        screen.addView(TextView(this).apply {
+            text = getString(R.string.s_native_calls)
+            gravity = Gravity.CENTER
+            setTextAppearance(R.style.TextAppearance_ezcall_HeadlineMedium)
+            typeface = dialerFont
+            ViewCompat.setAccessibilityHeading(this, true)
+        }, dialerRow(16))
+        screen.addView(View(this), LinearLayout.LayoutParams(1, dp(12), 1f))
+        val input = AppCompatEditText(this).apply {
             inputType = InputType.TYPE_CLASS_PHONE
+            setSingleLine()
+            showSoftInputOnFocus = false
             hint = getString(R.string.s_native_number)
             textDirection = View.TEXT_DIRECTION_LTR
+            gravity = Gravity.CENTER
+            setTextAppearance(R.style.TextAppearance_ezcall_HeadlineMedium)
+            typeface = dialerFont
+            setHintTextColor(MaterialColors.getColor(this, MaterialR.attr.colorOnSurfaceVariant))
+            background = null
+            minHeight = dp(64)
+            setPadding(0, 0, 0, 0)
             setText(number)
-            setSelection(text.length)
+            setSelection(length())
         }
         field = input
-        screen.addView(input)
-        button(R.string.s_native_place, primary = true) {
-            val value = RelayService.dialable(input.text.toString())
-            if (value == null) {
-                input.error = getString(R.string.s_native_invalid)
-            } else {
-                val placed = runCatching { getSystemService(TelecomManager::class.java).placeCall(
-                    Uri.fromParts("tel", value, null), Bundle()) }.isSuccess
-                if (!placed) input.error = getString(R.string.s_native_failed)
-                else setIntent(Intent(this, SenderDialerActivity::class.java))
-            }
+        fun edit(key: String) {
+            val start = minOf(input.selectionStart, input.selectionEnd).takeIf { it >= 0 } ?: input.length()
+            val end = maxOf(input.selectionStart, input.selectionEnd).takeIf { it >= 0 } ?: input.length()
+            val from = if (key.isEmpty() && start == end) (start - 1).coerceAtLeast(0) else start
+            input.text?.replace(from, end, key)
         }
-        if (hasPermission(permission.READ_CALL_LOG)) button(R.string.s_native_recent) {
-            val recent = runCatching {
-                contentResolver.query(CallLog.Calls.CONTENT_URI, arrayOf(CallLog.Calls.NUMBER), null, null,
-                    CallLog.Calls.DEFAULT_SORT_ORDER)?.use { cursor ->
-                    buildList {
-                        while (size < 20 && cursor.moveToNext()) {
-                            cursor.getString(0)?.let(RelayService::dialable)?.let(::add)
-                        }
+        val erase = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_sender_backspace)
+            imageTintList = ColorStateList.valueOf(MaterialColors.getColor(this, MaterialR.attr.colorOnSurfaceVariant))
+            val ripple = TypedValue()
+            theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true)
+            setBackgroundResource(ripple.resourceId)
+            contentDescription = getString(R.string.s_native_delete_digit)
+            tooltipText = contentDescription
+            setOnClickListener { edit("") }
+            setOnLongClickListener { input.text?.clear(); true }
+        }
+        screen.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            val surface = MaterialColors.getColor(this, MaterialR.attr.colorSurfaceContainerLow)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(28).toFloat()
+                setColor(surface)
+            }
+            addView(View(this@SenderDialerActivity), LinearLayout.LayoutParams(dp(48), 1))
+            addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(erase, LinearLayout.LayoutParams(dp(48), dp(48)))
+        }, dialerRow(16))
+
+        val legends = listOf("", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ", "", "+", "")
+        "123456789*0#".chunked(3).forEachIndexed { index, keys ->
+            val row = LinearLayout(this).apply {
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                isBaselineAligned = false
+            }
+            keys.forEachIndexed { column, digit ->
+                val legend = legends[index * 3 + column]
+                val key = MaterialButton(this, null, MaterialR.attr.materialButtonTonalStyle).apply {
+                    isAllCaps = false
+                    setTextAppearance(R.style.TextAppearance_ezcall_HeadlineMedium)
+                    typeface = dialerFont
+                    includeFontPadding = false
+                    setPadding(dp(4), dp(8), dp(4), dp(8))
+                    insetTop = 0
+                    insetBottom = 0
+                    minimumHeight = dp(64)
+                    cornerRadius = dp(26)
+                    backgroundTintList = ColorStateList.valueOf(MaterialColors.getColor(this, MaterialR.attr.colorSurfaceContainerHigh))
+                    setTextColor(MaterialColors.getColor(this, MaterialR.attr.colorOnSurface))
+                    text = buildSpannedString {
+                        append(digit)
+                        append('\n')
+                        append(legend.ifEmpty { "\u00A0" }, RelativeSizeSpan(.42f), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     }
-                }.orEmpty()
-            }.getOrDefault(emptyList()).distinct()
-            val dialog = ModalSheetBuilder(this).setTitle(R.string.s_native_recent)
-                .setNegativeButton(android.R.string.cancel, null)
-            if (recent.isEmpty()) dialog.setMessage(R.string.s_native_no_recent)
-            else dialog.setItems(recent.toTypedArray()) { _, index -> input.setText(recent[index]) }
-            dialog.show()
+                    textDirection = View.TEXT_DIRECTION_LTR
+                    contentDescription = digit.toString()
+                    setOnClickListener { edit(digit.toString()) }
+                    if (digit == '0') {
+                        contentDescription = getString(R.string.s_native_dial_zero)
+                        setOnLongClickListener { edit("+"); true }
+                    }
+                }
+                row.addView(key, LinearLayout.LayoutParams(0, -1, 1f).apply {
+                    if (column < 2) marginEnd = dp(8)
+                })
+            }
+            screen.addView(row, dialerRow(8))
+        }
+
+        val call = MaterialButton(this).apply {
+            setText(R.string.s_native_place)
+            typeface = dialerFont
+            setIconResource(R.drawable.ic_call)
+            iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+            minimumHeight = dp(60)
+            setOnClickListener { placeCall(input) }
+        }
+        screen.addView(call, dialerRow(4).apply { topMargin = dp(8) })
+        fun updateButtons() {
+            val hasNumber = !input.text.isNullOrBlank()
+            call.isEnabled = hasNumber
+            erase.isEnabled = input.length() > 0
+            erase.alpha = if (erase.isEnabled) 1f else .4f
+        }
+        input.doAfterTextChanged { updateButtons() }
+        updateButtons()
+        if (hasPermission(permission.READ_CALL_LOG)) {
+            val context = ContextThemeWrapper(this, R.style.ThemeOverlay_ezcall_TextButton)
+            screen.addView(MaterialButton(context).apply {
+                setText(R.string.s_native_recent)
+                typeface = dialerFont
+                minimumHeight = dp(48)
+                setOnClickListener { showRecentNumbers(input) }
+            }, dialerRow())
+        }
+        screen.addView(View(this), LinearLayout.LayoutParams(1, dp(8), .45f))
+    }
+
+    private fun placeCall(input: EditText) {
+        val value = RelayService.dialable(input.text.toString())
+        if (value == null) {
+            input.error = getString(R.string.s_native_invalid)
+        } else {
+            val placed = runCatching { getSystemService(TelecomManager::class.java).placeCall(
+                Uri.fromParts("tel", value, null), Bundle()) }.isSuccess
+            if (!placed) input.error = getString(R.string.s_native_failed)
+            else setIntent(Intent(this, SenderDialerActivity::class.java))
         }
     }
+
+    private fun showRecentNumbers(input: EditText) {
+        val recent = runCatching {
+            contentResolver.query(CallLog.Calls.CONTENT_URI, arrayOf(CallLog.Calls.NUMBER), null, null,
+                CallLog.Calls.DEFAULT_SORT_ORDER)?.use { cursor ->
+                buildList {
+                    while (size < 20 && cursor.moveToNext()) {
+                        cursor.getString(0)?.let(RelayService::dialable)?.let(::add)
+                    }
+                }
+            }.orEmpty()
+        }.getOrDefault(emptyList()).distinct()
+        val dialog = ModalSheetBuilder(this).setTitle(R.string.s_native_recent)
+            .setNegativeButton(android.R.string.cancel, null)
+        if (recent.isEmpty()) dialog.setMessage(R.string.s_native_no_recent)
+        else dialog.setItems(recent.toTypedArray()) { _, index ->
+            input.setText(recent[index])
+            input.setSelection(input.length())
+        }
+        dialog.show()
+    }
+
+    private fun dialerRow(bottom: Int = 0) = LinearLayout.LayoutParams(-1, -2).apply {
+        bottomMargin = dp(bottom)
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
 
     @Suppress("DEPRECATION")
     private fun showCall(call: Call) {

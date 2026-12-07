@@ -54,7 +54,18 @@ class DirectoryUiTest {
             tap("Layla Rahimi")
             see(By.text("Phone numbers"))
             capture("contact-detail")
-            device.pressBack()
+            screen.onActivity { useFixture(fixture.retainSharedData(texts = null, contacts = false)) }
+            gone("Phone numbers")
+            gone("Layla Rahimi")
+            screen.onActivity { useFixture(fixture) }
+            tap("Layla Rahimi")
+            see(By.desc("Contact options")).click()
+            tap("Edit contact on Sender")
+            see(By.text("Save"))
+            screen.onActivity { useFixture(fixture.retainSharedData(texts = null, contacts = false)) }
+            gone("Save")
+            gone("Layla Rahimi")
+            screen.onActivity { useFixture(fixture) }
             tap("All contacts")
             setSearch("Daniel")
             see(By.text("Daniel Reyes"))

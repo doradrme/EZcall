@@ -1,15 +1,81 @@
 package app.ezcall.android
 
+import android.content.Context
+import android.widget.ScrollView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiScrollable
+import androidx.test.uiautomator.UiSelector
 import androidx.test.uiautomator.Until
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SenderStabilityTest {
+    @Test fun connectionReportNoticeRequiresAcknowledgmentOnce() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val device = UiDevice.getInstance(instrumentation)
+        val uploads = LinkedBlockingQueue<JSONObject>()
+        fun upload(context: Context): Boolean {
+            uploads.add(JSONObject(DeviceProfile.cloudReport(context).toString(Charsets.UTF_8)))
+            return true
+        }
+        val key = "connection_report_upload_accepted"
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var report: String
+            lateinit var notice: String
+            var previous: Boolean? = null
+            fun label(resource: Int) = By.text(instrumentation.targetContext.getString(resource))
+            fun openReport() {
+                if (!device.hasObject(By.text(report))) {
+                    UiScrollable(UiSelector().className(ScrollView::class.java).scrollable(true))
+                        .scrollIntoView(UiSelector().text(report))
+                }
+                requireNotNull(device.wait(Until.findObject(By.text(report)), 5_000)).click()
+            }
+
+            scenario.onActivity { activity ->
+                val preferences = activity.getPreferences(Context.MODE_PRIVATE)
+                if (preferences.contains(key)) previous = preferences.getBoolean(key, false)
+                preferences.edit().remove(key).commit()
+                activity.uploadConnectionReport = ::upload
+                report = activity.getString(R.string.s_connection_report)
+                notice = activity.getString(R.string.s_connection_report_notice)
+            }
+            try {
+                device.wait(Until.findObject(label(R.string.s_ui_skip_setup)), 3_000)?.click()
+                openReport()
+                assertTrue(device.wait(Until.hasObject(By.text(notice)), 5_000))
+                requireNotNull(device.findObject(label(R.string.ez_cancel))).click()
+                assertTrue(device.wait(Until.gone(By.text(notice)), 5_000))
+                assertTrue(uploads.isEmpty())
+                openReport()
+                requireNotNull(device.wait(Until.findObject(label(R.string.s_connection_report_acknowledge)), 5_000)).click()
+                val payload = requireNotNull(uploads.poll(12, TimeUnit.SECONDS))
+                assertEquals(1, payload.getInt("schema"))
+                assertFalse(payload.getJSONObject("profile").getJSONObject("device").has("fingerprint"))
+                assertFalse(payload.getJSONObject("profile").has("recent_exits"))
+                scenario.recreate()
+                scenario.onActivity { it.uploadConnectionReport = ::upload }
+                openReport()
+                requireNotNull(uploads.poll(12, TimeUnit.SECONDS))
+                assertFalse(device.hasObject(By.text(notice)))
+            } finally {
+                scenario.onActivity { activity ->
+                    val editor = activity.getPreferences(Context.MODE_PRIVATE).edit()
+                    previous?.let { editor.putBoolean(key, it) } ?: editor.remove(key)
+                    editor.commit()
+                }
+            }
+        }
+    }
+
     @Test fun pausedBluetoothShowsTheSenderActionAfterRecreation() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val device = UiDevice.getInstance(instrumentation)

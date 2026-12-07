@@ -6,13 +6,17 @@ import app.ezcall.android.SimRoutes
 import com.google.android.material.button.MaterialButton
 import app.ezcall.android.ModalSheetBuilder
 
+internal fun callSimChoiceRequired(routes: SimRoutes?, alwaysAsk: Boolean): Boolean =
+    routes?.requiresCallSelection == true || (alwaysAsk && (routes?.available(calls = true)?.size ?: 0) > 1)
+
 internal class SimPicker(context: Context, private val calls: Boolean, private val changed: () -> Unit) :
     MaterialButton(context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle) {
     var selected: Int? = null
-    val request: Int? get() = selected ?: ReceiverState.simRoutes?.default(calls)
+    val request: Int? get() = selected
     val canUse: Boolean get() {
         val routes = ReceiverState.simRoutes
-        val id = request
+        if (calls && request == null) return routes?.requiresCallSelection != true
+        val id = request ?: routes?.default(calls)
         return if (id == null) (routes?.available(calls)?.size ?: 0) < 2
         else routes?.available(calls)?.any { it.id == id } == true
     }
@@ -26,13 +30,14 @@ internal class SimPicker(context: Context, private val calls: Boolean, private v
         val routes = ReceiverState.simRoutes
         val available = routes?.available(calls).orEmpty()
         visibility = if (routes == null && selected == null) View.GONE else View.VISIBLE
-        val label = available.firstOrNull { it.id == request }?.label ?: context.getString(when {
+        val displayed = request ?: routes?.default(calls)
+        val label = available.firstOrNull { it.id == displayed }?.label ?: context.getString(when {
             request != null -> R.string.ez_sim_unavailable
             !canUse -> R.string.ez_sim_choose
             else -> R.string.ez_sim_system
         })
         text = context.getString(R.string.ez_sim_current, label)
-        isEnabled = ready && available.isNotEmpty() && (available.size > 1 || available.single().id != request)
+        isEnabled = ready && available.isNotEmpty() && (available.size > 1 || selected != null || available.single().id != displayed)
     }
 
     private fun open() {

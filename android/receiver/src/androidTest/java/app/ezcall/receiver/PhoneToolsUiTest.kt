@@ -100,6 +100,7 @@ class PhoneToolsUiTest {
             ActivityScenario.launch<PhoneToolsActivity>(Intent(context, PhoneToolsActivity::class.java)).use { screen ->
                 screen.onActivity { it.delegate.localNightMode = AppCompatDelegate.MODE_NIGHT_NO }
                 see(R.string.ez_tools_connect)
+                see(R.string.r_reconnect_now)
                 assertFalse(device.hasObject(By.text(context.getString(R.string.ez_tools_link))))
                 capture("disconnected")
 
@@ -115,6 +116,7 @@ class PhoneToolsUiTest {
                 }
                 see(R.string.r_tools_sim_inactive)
                 see(R.string.ez_tools_link)
+                assertFalse(device.hasObject(By.text(context.getString(R.string.r_reconnect_now))))
                 capture("light")
                 val carrier = requireNotNull(device.findObject(By.text("Test Operator")))
                 carrier.click()
@@ -148,6 +150,47 @@ class PhoneToolsUiTest {
             instrumentation.runOnMainSync {
                 state.connected = connected
                 state.phoneTools = tools
+            }
+        }
+    }
+
+    @Test fun unavailableKeypadSimRequiresChoiceAndKeepsCode() {
+        val connected = ReceiverState.connected
+        val tools = ReceiverState.phoneTools
+        val code = "*123#"
+        instrumentation.runOnMainSync {
+            ReceiverState.connected = true
+            ReceiverState.phoneTools = JSONObject("""{
+                "phone_allowed":true,"ussd_permission":true,
+                "lines":[{"id":2,"label":"Test SIM 2","ussd":true}]
+            }""")
+        }
+        val launch = Intent(context, PhoneToolsActivity::class.java)
+            .putExtra(PhoneToolsActivity.KEYPAD_CODE, code)
+            .putExtra(PhoneToolsActivity.KEYPAD_SIM, 1)
+            .putExtra(PhoneToolsActivity.KEYPAD_SIM_EXPLICIT, true)
+        try {
+            ActivityScenario.launch<PhoneToolsActivity>(launch).use { screen ->
+                see(R.string.ez_sim_unavailable)
+                screen.recreate()
+                see(R.string.ez_sim_unavailable)
+                screen.onActivity {
+                    ReceiverState.phoneTools!!.getJSONArray("lines").put(
+                        JSONObject("""{"id":1,"label":"Test SIM 1","ussd":true}""")
+                    )
+                    ReceiverState.changed()
+                }
+                see(R.string.ez_sim_unavailable)
+                val carrierRow = By.text(context.getString(R.string.ez_tools_ussd_help))
+                requireNotNull(device.wait(Until.findObject(carrierRow), 5_000)).click()
+                requireNotNull(device.wait(Until.findObject(By.text("Test SIM 2")), 5_000)).click()
+                assertTrue(device.wait(Until.hasObject(By.clazz("android.widget.EditText").text(code)), 5_000))
+                device.pressBack()
+            }
+        } finally {
+            instrumentation.runOnMainSync {
+                ReceiverState.connected = connected
+                ReceiverState.phoneTools = tools
             }
         }
     }

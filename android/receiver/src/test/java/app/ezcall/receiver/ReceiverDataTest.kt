@@ -72,6 +72,44 @@ class ReceiverDataTest {
         assertEquals(CallKind.BLOCKED, row.put("kind", "BLOCKED").call(saved = true)?.kind)
     }
 
+    @Test fun callSimChoiceRespectsSenderSystemDefaultAndReceiverPreference() {
+        val work = SimLine(1, "Work", true)
+        val personal = SimLine(2, "Personal", true)
+        val routes = SimRoutes(listOf(work, personal), callDefault = null, smsDefault = null, configured = null)
+        assertTrue(callSimChoiceRequired(routes, alwaysAsk = false))
+        val systemDefault = routes.copy(callSelectionRequired = false)
+        assertFalse(callSimChoiceRequired(systemDefault, alwaysAsk = false))
+        assertTrue(callSimChoiceRequired(systemDefault, alwaysAsk = true))
+        assertFalse(callSimChoiceRequired(systemDefault.copy(lines = listOf(work)), alwaysAsk = true))
+        assertTrue(callSimChoiceRequired(routes.copy(lines = listOf(work, personal.copy(calls = false)),
+            callSelectionRequired = true), alwaysAsk = false))
+        assertFalse(callSimChoiceRequired(null, alwaysAsk = true))
+    }
+
+    @Test fun explicitPhoneDispositionsWinAndReconnectClosesStaleCalls() {
+        val ringing = ReceivedCall("ringing", "1234567", 1, "ringing", false)
+        val active = ringing.copy(id = "active", state = "active")
+        val ended = ringing.copy(state = "ended", kind = CallKind.INCOMING)
+        assertEquals(CallKind.MISSED, ended.historyKind(ringing, null))
+        assertEquals(CallKind.REJECTED, ended.copy(kind = CallKind.REJECTED).historyKind(ringing, null))
+        assertEquals(CallKind.BLOCKED, ended.copy(kind = CallKind.BLOCKED).historyKind(ringing, null))
+        val history = ReceiverData(calls = listOf(active, ringing))
+        assertEquals(listOf(active, ringing.copy(state = "ended")), history.closeCallHistory("active").calls)
+        assertTrue(history.closeCallHistory("").calls.all { it.state == "ended" })
+    }
+
+    @Test fun callTonesRespectLegacyReadinessAndManagedOwnership() {
+        val active = ReceivedCall("active", "1234567", 1, "active", false, controlOffered = true)
+        assertTrue(active.allowsTone(managedControls = false, legacyAudioReady = true))
+        assertFalse(active.allowsTone(managedControls = false, legacyAudioReady = false))
+        assertFalse(active.copy(controlOffered = false).allowsTone(false, true))
+        assertFalse(active.copy(simulated = true).allowsTone(false, true))
+        val managed = active.copy(control = RemoteCallControl("receiver", hold = true, take = false, incoming = false))
+        assertTrue(managed.allowsTone(managedControls = true, legacyAudioReady = false))
+        assertFalse(managed.copy(control = managed.control?.copy(owner = "other")).allowsTone(true, true))
+        assertFalse(managed.copy(state = "held").allowsTone(true, true))
+    }
+
     @Test fun senderSignalAcceptsZeroThroughFourAndHidesMissingOrInvalidLevels() {
         assertEquals(0, SenderNetwork.cellularSignalLevel(0))
         assertEquals(4, SenderNetwork.cellularSignalLevel(4))
@@ -168,12 +206,45 @@ class ReceiverDataTest {
         assertTrue(provider.id in synced.smsLocal.deleted)
     }
 
+    @Test fun identicalSendReceiptsClaimDifferentProviderRowsAcrossPages() {
+        val first = ReceivedSms("sent:first", "1234567", "Hello", 5_000, "out")
+        val second = first.copy(id = "sent:second", date = 5_200)
+        val fixed = first.copy(id = "exact", row = 10, confirmedRequest = "exact-request")
+        val fixture = ReceiverData(messages = listOf(second, fixed, first), smsLocal = SmsLocal(starred = setOf(first.id)))
+        val provider1 = first.copy(id = "one", date = 5_100, row = 11)
+        val provider2 = provider1.copy(id = "two", date = 5_300, row = 12)
+        val firstPage = fixture.mergeSmsPage(listOf(provider1), SmsCursor(5_100, 11))
+        assertEquals("first", firstPage.messages.single { it.id == provider1.id }.confirmedRequest)
+        assertTrue(firstPage.messages.any { it.id == second.id })
+        assertEquals(setOf(provider1.id), firstPage.smsLocal.starred)
+        val secondPage = firstPage.mergeSmsPage(listOf(provider1, provider2), SmsCursor(5_300, 12))
+        assertEquals(mapOf("two" to "second", "one" to "first", "exact" to "exact-request"),
+            secondPage.messages.associate { it.id to it.confirmedRequest })
+    }
+
+    @Test fun lateLiveSmsKeepsItsProviderRowAndReadStatus() {
+        val row = ReceivedSms("id", "1234567", "Hello", 5_000, "in", row = 10, read = true)
+        val live = row.copy(date = 5_200, row = null, read = false)
+        assertEquals(listOf(row), ReceiverData(messages = listOf(row)).mergeSmsPage(listOf(live), null).messages)
+        assertEquals(listOf(row.copy(read = false)), ReceiverData(messages = listOf(row))
+            .mergeSmsPage(listOf(row.copy(read = false)), null).messages)
+    }
+
     @Test fun importedHistoryMatchesOneLiveCallAndKeepsItsDuration() {
         val live = ReceivedCall("live", "1234567", 20_000, "ended", simulated = false, kind = CallKind.OUTGOING)
         val history = live.copy(id = "history:42", date = 19_000, duration = 60)
         val other = live.copy(id = "other", date = 60_000)
         val data = ReceiverData(calls = listOf(live, other), importedCalls = listOf(history))
         assertEquals(listOf(other, history), data.recentCalls)
+    }
+
+    @Test fun closingAnInterruptedCallLetsImportedHistoryReplaceIt() {
+        val interrupted = ReceivedCall("interrupted", "1234567", 20_000, "active", false, kind = CallKind.OUTGOING)
+        val other = interrupted.copy(id = "other", date = 50_000)
+        val imported = interrupted.copy(id = "history:42", state = "ended", duration = 60)
+        val data = ReceiverData(calls = listOf(interrupted, other), importedCalls = listOf(imported))
+
+        assertEquals(listOf(other, imported), data.closeCallHistory(matching = interrupted.id).recentCalls)
     }
 
     @Test fun smsSizeUsesTheSendersUtf8ByteLimit() {

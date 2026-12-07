@@ -1,4 +1,4 @@
-<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+<resources>
     <string name="r_contact_all">All contacts</string>
     <string name="r_contact_options">Contact options</string>
     <string name="sms_search">Search messages</string>

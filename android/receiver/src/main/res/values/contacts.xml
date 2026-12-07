@@ -1,5 +1,4 @@
-<!-- These new strings have English and Persian resources. Other locales use the English fallback. -->
-<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+<resources>
     <string name="r_contact_search">Search contacts</string>
     <string name="r_contact_favorites">Favorites</string>
     <string name="r_contact_favorite">Add to Favorites</string>

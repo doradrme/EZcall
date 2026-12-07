@@ -35,6 +35,10 @@ internal class RelayConnectionService : ConnectionService() {
         val account = request.accountHandle ?: return failed()
         val address = request.address?.takeIf { it.scheme == PhoneAccount.SCHEME_TEL } ?: return failed()
         if (account !in accountHandles(this)) return failed()
+        if (ReceiverState.awaitingCallSimStatus) {
+            val message = ezcallContext().getString(R.string.r_wait_sender)
+            return Connection.createFailedConnection(DisconnectCause(DisconnectCause.ERROR, message, message, null))
+        }
         val sim = account.id.removePrefix("relay-sim-").toIntOrNull()
         if (sim != null && ReceiverState.simRoutes?.available(calls = true)?.none { it.id == sim } != false) return failed()
         relay.outgoingAudioIssue(allowMic = true)?.let {
@@ -200,9 +204,17 @@ internal class RelayConnection(private val relay: ReceiverService, val id: Strin
 
     private fun end(cause: Int) {
         Log.i("EzcallReceiver", "Telecom requested call end, cause=$cause, state=$state")
+        val previousEnd = localEnd
         localEnd = cause
-        relay.end(id)
-        if (!ReceiverState.connected || !ReceiverState.canControlCurrentCall && !relay.isDialing(id)) close(cause)
+        if (relay.end(id)) return
+        localEnd = previousEnd
+        if (!ReceiverState.connected) {
+            close(cause)
+        } else if (!ReceiverState.canEndRealCalls && ReceiverState.call(id)?.simulated != true) {
+            android.widget.Toast.makeText(relay.ezcallContext(), R.string.r_end_on_sender, android.widget.Toast.LENGTH_LONG).show()
+        } else if (!ReceiverState.canControlCurrentCall && !relay.isDialing(id)) {
+            close(cause)
+        }
     }
 
     @Deprecated("Telecom audio callback for Android 12 and 13")

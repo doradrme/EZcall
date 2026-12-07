@@ -75,13 +75,19 @@ internal class AdaptiveSpeechPlayback(paired: Boolean) {
             missing = 0
         }
         if (head?.number == nextNumber) {
+            val frame = frames.removeFirst()
             nextNumber++
             missing = 0
             if (target > minimum && ++steady == STEADY_FRAMES) {
                 target--
                 steady = 0
+                if (frames.size >= target && frames.first.number == nextNumber) {
+                    frames.removeFirst()
+                    nextNumber++
+                    trimmed++
+                }
             }
-            return frames.removeFirst()
+            return frame
         }
         if (head == null && !atDeadline) return SpeechTick.Waiting
         steady = 0

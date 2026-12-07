@@ -12,6 +12,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class ModalSheetTest {
     @Test fun optionsFormsAndBackPreserveTheirActions() {
@@ -36,13 +38,13 @@ class ModalSheetTest {
             assertEquals(0, selected)
             assertFalse(sheet.isShowing)
 
-            var canceled = false
+            val canceled = CountDownLatch(1)
             scenario.onActivity { activity ->
-                val field = EditText(activity)
+                val field = EditText(activity).apply { showSoftInputOnFocus = false }
                 sheet = ModalSheetBuilder(activity).setTitle("Form fixture").setView(field)
                     .setNegativeButton(android.R.string.cancel, null)
                     .setPositiveButton(android.R.string.ok, null).show()
-                sheet.setOnCancelListener { canceled = true }
+                sheet.setOnCancelListener { canceled.countDown() }
                 sheet.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
                     field.error = "Missing value"
                 }
@@ -50,9 +52,10 @@ class ModalSheetTest {
                 assertEquals("Missing value", field.error.toString())
                 assertTrue(sheet.isShowing)
             }
+            assertTrue(ui.wait(Until.hasObject(By.text("Form fixture")), 4_000))
             ui.pressBack()
+            assertTrue("Back did not cancel the sheet", canceled.await(4, TimeUnit.SECONDS))
             instrumentation.waitForIdleSync()
-            assertTrue(canceled)
             assertFalse(sheet.isShowing)
         }
     }

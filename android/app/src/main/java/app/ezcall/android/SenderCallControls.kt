@@ -128,10 +128,10 @@ internal class SenderCallControls(private val context: Context) {
     fun end(id: String, receiver: String): Boolean {
         val native = call(id) ?: return false
         val owner = ownership.receiver(id)
-        if (owner != receiver && (owner != null || state(native) != "ringing")) return false
-        return runCatching {
-            if (state(native) == "ringing") native.reject(false, null) else native.disconnect()
-        }.isSuccess
+        val ringing = state(native) == "ringing"
+        if (owner == null && ringing) return decline(id, receiver)
+        if (owner != receiver) return false
+        return runCatching { if (ringing) native.reject(false, null) else native.disconnect() }.isSuccess
     }
 
     fun take(id: String, receiver: String) = call(id)?.let { state(it) == "active" && ownership.claim(id, receiver) } == true

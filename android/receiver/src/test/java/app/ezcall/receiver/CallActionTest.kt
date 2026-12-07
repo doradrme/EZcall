@@ -1,10 +1,34 @@
 package app.ezcall.receiver
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CallActionTest {
+    @Test fun notificationActionRequiresTheCurrentAlertAndNoPendingCallCommand() {
+        assertTrue(isCurrentCallNotification("call-a", "call-a", pending = false))
+        assertFalse(isCurrentCallNotification("call-a", "call-b", pending = false))
+        assertFalse(isCurrentCallNotification("call-a", null, pending = false))
+        assertFalse(isCurrentCallNotification(null, null, pending = false))
+        assertFalse(isCurrentCallNotification("call-a", "call-a", pending = true))
+    }
+
+    @Test fun recoverySendsTheQueuedEndInsteadOfResumingTheSameCall() {
+        val recovery = ReceiverCallRecovery("call-a", deadline = 100)
+        assertEquals("call_resume", recovery.nextCommand(97))
+        assertFalse(recovery.queueEnd("call-b", 97))
+        assertTrue(recovery.queueEnd("call-a", 98))
+        assertEquals("call_end", recovery.nextCommand(98))
+        recovery.requested = true
+        assertFalse(recovery.queueEnd("call-a", 99))
+        assertNull(recovery.nextCommand(99))
+        recovery.requested = false
+        assertEquals("call_end", recovery.nextCommand(99))
+        assertNull(recovery.nextCommand(100))
+    }
+
     @Test fun quickEndHidesOnlyLateDialingUpdatesForTheCanceledCall() {
         val end = CallAction("outgoing", "call_end", 0, quickEnd = true)
         assertTrue(end.hides("outgoing", "dialing"))

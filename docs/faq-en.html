@@ -181,7 +181,7 @@
           <details id="internet-required" data-keywords="offline no internet wifi vpn آفلاین بدون نت فیلترشکن">
             <summary>Do pairing and relay need internet, Wi-Fi or a VPN?</summary>
             <div class="faq-answer">
-              <p>Pairing, call controls and local sync work over Bluetooth. Wi-Fi can be used for some <a href="#audio-setup">audio setup methods</a> and the optional local audio path. Downloads and updates need internet. SIM calls and texts still depend on the Sender’s carrier service.</p>
+              <p>Pairing, call controls and local sync work over Bluetooth. Wi-Fi can be used for some <a href="#audio-setup">audio setup methods</a> and the optional local audio path. Downloads, updates and <a href="#server-use">the two EZcall server features</a> need internet. SIM calls and texts still depend on the Sender’s carrier service.</p>
               <a class="faq-link" href="#internet-required">Link to this answer</a>
             </div>
           </details>
@@ -263,6 +263,7 @@
             <summary>How do I choose SIM 1 or SIM 2?</summary>
             <div class="faq-answer">
               <p>Go to <strong>Sender Sharing → Default SIM</strong>. <strong>Android default</strong> follows Android’s system settings for calls and texts. On the receiver, tap the SIM label on the keypad or message composer if it is available to pick a line for that call or text. <a href="guide-en.html#sender">Illustrated SIM guide</a></p>
+              <p>If there are two callable lines and no default, the receiver asks which line to use before placing the call, including calls from Contacts. To choose every time, select <strong>Always ask</strong> under <strong>Calling SIM</strong> on Android Receiver or enable <strong>Always Ask for SIM</strong> under <strong>Calls</strong> on iPhone.</p>
               <a class="faq-link" href="#dual-sim">Link to this answer</a>
             </div>
           </details>
@@ -581,6 +582,17 @@
               <a class="faq-link" href="#encryption">Link to this answer</a>
             </div>
           </details>
+          <details id="server-use" data-keywords="server cloud pushkit apns diagnostics report logs سرور پوش کیت اعلان گزارش لاگ">
+            <summary>What does EZcall use a server for?</summary>
+            <div class="faq-answer">
+              <ol>
+                <li>Wake a paired iPhone for an incoming call via Apple PushKit when the Bluetooth link is down.</li>
+                <li>Receive a connection test report after you confirm sending it from any of the three apps. Android Sender also offers a separate device report. Reports contain technical details such as the phone model, OS version and connection status.</li>
+              </ol>
+              <p>Call audio, message contents and contacts travel directly between paired phones.</p>
+              <a class="faq-link" href="#server-use">Link to this answer</a>
+            </div>
+          </details>
           <details id="qr-safety" data-keywords="qr private key leak show send code کد محرمانه لو رفته کیو آر اسکرین شات">
             <summary>Can I share a pairing QR or send a screenshot of it to support?</summary>
             <div class="faq-answer">
@@ -616,10 +628,10 @@
               <a class="faq-link" href="#app-switcher">Link to this answer</a>
             </div>
           </details>
-          <details id="report" data-keywords="report log bug support telegram github share last call audio report گزارش خطا پشتیبانی">
+          <details id="report" data-keywords="report log bug support telegram github share last call audio report connection report گزارش خطا پشتیبانی گزارش اتصال">
             <summary>What should I include in a bug or audio report?</summary>
             <div class="faq-answer">
-              <p>Include both phone models, OS and app versions, steps to reproduce, the error text and the <strong>Test Connection</strong> result. For audio, say which side can hear and what the simulated or real test showed. On iPhone, look for <strong>Settings → Share Last Call Audio Report</strong>. Remove numbers, names, message contents, passwords and pairing codes before sharing. <a href="https://github.com/ehsatn/EZcall/issues">Report on GitHub</a></p>
+              <p>Include both phone models, OS and app versions, steps to reproduce, the error text and the <strong>Test Connection</strong> result. For audio, say which side can hear and what the simulated or real test showed. On the Android Sender, tap <strong>Connection → Send connection report</strong>. On iPhone, look for <strong>Settings → Share Last Call Audio Report</strong>. Remove numbers, names, message contents, passwords and pairing codes before sharing. <a href="https://github.com/ehsatn/EZcall/issues">Report on GitHub</a></p>
               <a class="faq-link" href="#report">Link to this answer</a>
             </div>
           </details>

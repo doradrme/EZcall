@@ -1,0 +1,71 @@
+package app.ezcall.receiver
+
+import androidx.test.platform.app.InstrumentationRegistry
+import app.ezcall.android.ConnectionCheck
+import app.ezcall.android.LinkIssue
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+import java.util.UUID
+
+class ConnectionCheckTest {
+    @Test
+    fun blockedTestReportsOnlyPrerequisites() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            try {
+                ConnectionCheck.reset()
+                ConnectionCheck.start(instrumentation.targetContext, "android_receiver", true, LinkIssue.NOT_PAIRED,
+                    ping = { error("A blocked test cannot send a ping") }, reconnect = {},
+                    serviceRunning = { false }, changed = {})
+                val report = JSONObject(checkNotNull(ConnectionCheck.report()).decodeToString())
+                val attempt = report.getJSONArray("attempts").getJSONObject(0)
+                assertEquals("not_paired", attempt.getString("error"))
+                assertEquals("[\"prerequisites\"]", attempt.getJSONArray("milestones").toString())
+                assertEquals("prerequisites", attempt.getJSONArray("timeline").getJSONObject(0).getString("step"))
+            } finally {
+                ConnectionCheck.reset()
+            }
+        }
+    }
+
+    @Test
+    fun resetClearsBothObservationsAndIgnoresLateCallbacks() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        instrumentation.runOnMainSync {
+            try {
+                var pingId = ""
+                fun start() = ConnectionCheck.start(context, "android_receiver", true, null,
+                    ping = { pingId = it; true }, reconnect = {}, serviceRunning = { true }, changed = {})
+
+                ConnectionCheck.respond(context, "android_receiver", true, true, UUID.randomUUID().toString(),
+                    diagnostic = true) { true }
+                assertNotNull(ConnectionCheck.report())
+                start()
+                ConnectionCheck.reply(pingId)
+                assertNotNull(ConnectionCheck.report())
+                ConnectionCheck.reset()
+                assertNull(ConnectionCheck.report())
+
+                start()
+                ConnectionCheck.reset()
+                ConnectionCheck.reply(pingId)
+                assertFalse(ConnectionCheck.running)
+                assertNull(ConnectionCheck.report())
+
+                ConnectionCheck.respond(context, "android_receiver", true, true, UUID.randomUUID().toString(),
+                    diagnostic = true) {
+                    ConnectionCheck.reset()
+                    true
+                }
+                assertNull(ConnectionCheck.report())
+            } finally {
+                ConnectionCheck.reset()
+            }
+        }
+    }
+}

@@ -1,12 +1,15 @@
 package app.ezcall.android
 
 internal class ReceiverCredential(val id: String, val key: ByteArray, val legacy: Boolean)
-internal class ReceiverLink(val id: String) {
+internal class ReceiverLink(val id: String, val supportsPingReply: Boolean = false, val supportsSmsTombstones: Boolean = false,
+                            val supportsSmsLan: Boolean = false) {
     var supportsAudioRetry = false
 
     fun audioStateType(retrying: Boolean): String? =
         if (!retrying) "audio_stop" else "audio_retry".takeIf { supportsAudioRetry }
 }
+
+internal fun connectionTestTarget(links: List<ReceiverLink>) = links.firstOrNull { it.supportsPingReply }
 
 internal fun selectReceiverCredential(request: ByteArray, saved: List<ReceiverCredential>,
                                       enrollment: ReceiverCredential?, legacyReserved: Boolean): ReceiverCredential? {

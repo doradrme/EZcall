@@ -43,8 +43,11 @@ internal class SenderSim(context: Context) {
                 }
             )
         }
-        matched.toMap()
+        val active = subscriptions.mapTo(mutableSetOf()) { it.subscriptionId }
+        matched.toMap().filterKeys { it in active }
     }.getOrDefault(emptyMap())
+
+    private val systemCall = runCatching { telecom.getDefaultOutgoingPhoneAccount(PhoneAccount.SCHEME_TEL) }
 
     val routes = SimRoutes(
         subscriptions.sortedBy { it.simSlotIndex }.mapNotNull {
@@ -54,10 +57,12 @@ internal class SenderSim(context: Context) {
             val label = context.ezcallContext().getString(R.string.ez_sim_slot, slot)
             SimLine(id, if (name.isBlank() || name.equals(label, ignoreCase = true)) label else "$label · $name", id in accounts)
         },
-        runCatching { telecom.getDefaultOutgoingPhoneAccount(PhoneAccount.SCHEME_TEL) }.getOrNull()
+        systemCall.getOrNull()
             ?.let { account -> accounts.entries.firstOrNull { it.value == account }?.key },
         systemSms.takeIf { id -> subscriptions.any { it.subscriptionId == id } },
-        configured
+        configured,
+        accounts.size > 1 && configured?.let(accounts::containsKey) != true &&
+            systemCall.isSuccess && systemCall.getOrNull() == null
     )
 
     @Suppress("DEPRECATION")
@@ -79,7 +84,7 @@ internal class SenderSim(context: Context) {
             require(routes.available(calls).any { it.id == target })
             return target
         }
-        require(routes.available(calls).size <= 1)
+        require(if (calls) !routes.requiresCallSelection else routes.available(false).size <= 1)
         if (calls || subscriptions.isNotEmpty()) return null
         return systemSms.also {
             require(it != null || runCatching { modemCount() <= 1 }.getOrDefault(true))

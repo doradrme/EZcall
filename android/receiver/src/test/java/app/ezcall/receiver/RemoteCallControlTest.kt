@@ -32,4 +32,17 @@ class RemoteCallControlTest {
         assertTrue(active.copy(control = null).acceptsAudio())
         assertFalse(active.copy(control = null, controlOffered = false).acceptsAudio())
     }
+
+    @Test fun earlyAudioIsHeldOnlyForAnIncomingCallBeingAnsweredHere() {
+        val ringing = call("incoming", "ringing", "sender")
+        assertTrue(ringing.waitsForAnswerAudio("call_answer"))
+        assertFalse(ringing.acceptsAudio())
+        assertFalse(ringing.waitsForAnswerAudio(null))
+        assertFalse(ringing.waitsForAnswerAudio("call_end"))
+        assertFalse(ringing.copy(controlOffered = false).waitsForAnswerAudio("call_answer"))
+        assertFalse(call("incoming", "ringing", "other").waitsForAnswerAudio("call_answer"))
+        val active = call("incoming", "active", "receiver")
+        assertFalse(active.waitsForAnswerAudio("call_answer"))
+        assertTrue(active.acceptsAudio())
+    }
 }

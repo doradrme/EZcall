@@ -14,7 +14,7 @@ import kotlin.math.sin
 // Loopback protocol between the relay and the call audio component that runs as the shell user.
 // Both sides prove the shared token before any audio flows. Messages are type, 16-bit length, payload.
 internal object AudioBridge {
-    const val VERSION = 41
+    const val VERSION = 44
     const val HANDSET_ISOLATION_FAILED = "Android couldn't keep audio off the sending phone."
     const val SAMPLE_RATE = Opus.SAMPLE_RATE
     const val FRAME_SAMPLES = Opus.FRAME_SAMPLES
@@ -42,6 +42,7 @@ internal object AudioBridge {
     const val DTMF_DIGITS = "123456789*0#"
     const val ERROR = 0x30
     const val UPLINK_CHECK = 0x31
+    const val AUDIO_EVIDENCE = 0x32
     const val SHUTDOWN = 0x40
     const val DIAGNOSE = 0x50
     const val DIAGNOSTICS = 0x51
@@ -130,6 +131,30 @@ internal object AudioBridge {
     }
 
     class QueuedPcm(val bytes: ByteArray, val queuedAt: Long, val wifi: Boolean = false)
+
+    class UplinkFrames {
+        private var tail: QueuedPcm? = null
+
+        fun append(pcm: ByteArray, receivedAt: Long, now: Long): List<ByteArray> {
+            val prefix = tail?.takeIf { now - it.queuedAt < LIVE_QUEUE_MS }
+            val bytes = if (prefix == null) pcm else prefix.bytes + pcm
+            val frames = bytes.size / FRAME_BYTES
+            val used = frames * FRAME_BYTES
+            tail = if (used == bytes.size) null else {
+                val tailAt = if (used == 0) prefix?.queuedAt ?: receivedAt else receivedAt
+                QueuedPcm(bytes.copyOfRange(used, bytes.size), tailAt)
+            }
+            if (bytes.size == FRAME_BYTES) return listOf(bytes)
+            return List(frames) { index ->
+                val start = index * FRAME_BYTES
+                bytes.copyOfRange(start, start + FRAME_BYTES)
+            }
+        }
+
+        fun clear() {
+            tail = null
+        }
+    }
 
     fun uplinkQueueFrames(wifi: Boolean, extraBluetoothFrames: Int) =
         if (wifi) WIFI_UPLINK_QUEUE_FRAMES else LIVE_QUEUE_FRAMES + extraBluetoothFrames

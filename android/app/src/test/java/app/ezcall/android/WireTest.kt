@@ -47,6 +47,27 @@ class WireTest {
         }
     }
 
+    @Test fun wifiDiscoverySendsIndependentProbesAndKeepsSequenceAcrossSocketChanges() {
+        val receiver = LanAudioProof(psk, sender = false)
+        val sender = LanAudioProof(psk, sender = true)
+        val initialProbes = mutableListOf<ByteArray>()
+        for (host in listOf("192.168.1.1", "192.168.1.2")) {
+            receiver.probeEach(1_000, listOf("wlan0" to host, "wlan1" to host)) { _, probe ->
+                initialProbes.add(probe)
+                assertEquals(LanAudioProof.Ping(1_000, 0), sender.read(probe))
+            }
+        }
+        assertEquals(4, initialProbes.size)
+        val reply = sender.packet(2_000, 1_000)
+        assertEquals(LanAudioProof.Ping(2_000, 1_000), receiver.read(reply))
+
+        receiver.probeEach(1_150, listOf("wlan2" to "192.168.1.1")) { _, probe ->
+            assertEquals(LanAudioProof.Ping(1_150, 0), sender.read(probe))
+        }
+        assertNull(sender.read(initialProbes.last()))
+        assertNull(receiver.read(reply))
+    }
+
     @Test fun gattPayloadFitsOneCharacteristicOperation() {
         assertEquals(20, Wire.AudioSeal.gattPayload(23))
         assertEquals(182, Wire.AudioSeal.gattPayload(185))

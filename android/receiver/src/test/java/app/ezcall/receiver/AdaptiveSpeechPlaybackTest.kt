@@ -71,6 +71,9 @@ class AdaptiveSpeechPlaybackTest {
             buffer.offer(payload, 14L + index)
         }
         assertTrue(buffer.report().contains("target=60ms"))
+        assertEquals(161L, number(buffer.next()))
+        assertEquals(162L, number(buffer.next()))
+        assertTrue(buffer.report().contains("trimmed=1"))
     }
 
     @Test fun backlogAndRoutePauseDiscardOldAudio() {

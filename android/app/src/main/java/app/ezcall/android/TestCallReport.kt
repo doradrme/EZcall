@@ -8,9 +8,13 @@ internal data class TestCallReport(
     val microphoneSignal: Boolean = false,
     val microphoneReceived: Boolean = false,
     val echoQueued: Boolean = false,
-    val echoConfirmed: Boolean = false
+    val echoConfirmed: Boolean = false,
+    val playbackConfirmedManually: Boolean = false,
+    val echoConfirmedManually: Boolean = false
 ) {
     val verified get() = playbackConfirmed && microphoneSignal && echoConfirmed
+    val canConfirmEchoManually get() = playbackConfirmedManually && echoQueued && !verified && !echoConfirmedManually &&
+        (stage == Stage.AUDIO || stage == Stage.FINISHED)
     enum class Stage(val label: Int) {
         STARTING(R.string.s_test_starting),
         RINGING(R.string.s_test_ringing),

@@ -90,11 +90,12 @@ internal class SenderInCallService : InCallService() {
         }
         val fullScreen = ringing != null && !(notificationOnlyWhenLinked(this) &&
             RelayState.current.connected && Feature.CALLS.active(this) &&
+            Feature.CONTROL.active(this) && hasPermission(permission.ANSWER_PHONE_CALLS) &&
             !emergency(this, ringing.details.handle?.schemeSpecificPart.orEmpty()))
         val (channel, importance) = when {
             fullScreen -> "sender_incoming" to NotificationManager.IMPORTANCE_HIGH
             ringing != null -> "sender_incoming_linked" to NotificationManager.IMPORTANCE_DEFAULT
-            else -> "sender_ongoing" to NotificationManager.IMPORTANCE_LOW
+            else -> "sender_ongoing_controls" to ongoingNotificationImportance(notifications)
         }
         notifications.createNotificationChannel(NotificationChannel(channel, getString(R.string.s_native_calls), importance).apply {
             // Telecom plays the system ringtone for this InCallService.
@@ -131,6 +132,15 @@ internal class SenderInCallService : InCallService() {
             addAction(R.string.s_native_answer, "answer")
         } else addAction(R.string.s_native_end, "end")
         runCatching { notifications.notify(activeId, notice.build()) }
+    }
+
+    private fun ongoingNotificationImportance(notifications: NotificationManager): Int {
+        val previous = notifications.getNotificationChannel("sender_ongoing")
+        if (previous != null && (previous.importance == NotificationManager.IMPORTANCE_NONE ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && previous.hasUserSetImportance()))) {
+            return previous.importance
+        }
+        return NotificationManager.IMPORTANCE_DEFAULT
     }
 
     private fun callScreen() = Intent(this, SenderDialerActivity::class.java).setAction(SHOW_CALL)

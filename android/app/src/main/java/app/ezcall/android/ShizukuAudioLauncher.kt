@@ -27,6 +27,12 @@ class ShizukuAudioLauncher(private val context: Context) : IShizukuAudioLauncher
         CallAudio.Setup.runLauncher("/system/bin/sh", command, 3)
     }
 
+    override fun grantSmsDeletion() {
+        val app = context.applicationInfo
+        check(Binder.getCallingUid() == app.uid && supportsUid(Process.myUid()))
+        CallAudio.Setup.runLauncher("/system/bin/sh", SenderSmsInbox.deleteAccessCommand(app.packageName, app.uid), 5)
+    }
+
     override fun destroy() {
         check(Binder.getCallingUid() == Process.myUid())
         exitProcess(0)
@@ -38,9 +44,16 @@ class ShizukuAudioLauncher(private val context: Context) : IShizukuAudioLauncher
         fun supported() = !Shizuku.isPreV11() && Shizuku.getVersion() >= 13 &&
             supportsUid(Shizuku.getUid())
 
-        fun launch(context: Context, port: Int, token: ByteArray) {
-            check(Shizuku.pingBinder() && supported() &&
-                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED)
+        fun authorized() = runCatching {
+            Shizuku.pingBinder() && supported() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+
+        fun launch(context: Context, port: Int, token: ByteArray) = useLauncher(context) { it.start(port, token) }
+
+        fun grantSmsDeletion(context: Context) = useLauncher(context) { it.grantSmsDeletion() }
+
+        private fun useLauncher(context: Context, action: (IShizukuAudioLauncher) -> Unit) {
+            check(authorized())
             val args = Shizuku.UserServiceArgs(ComponentName(context, ShizukuAudioLauncher::class.java))
                 .processNameSuffix("audio_launcher").daemon(false)
                 .version(PackageInfoCompat.getLongVersionCode(context.packageManager.getPackageInfo(context.packageName, 0)).toInt())
@@ -56,7 +69,7 @@ class ShizukuAudioLauncher(private val context: Context) : IShizukuAudioLauncher
             }
             try {
                 Shizuku.bindUserService(args, connection)
-                bound.get(7, TimeUnit.SECONDS).start(port, token)
+                action(bound.get(7, TimeUnit.SECONDS))
             } finally {
                 runCatching { Shizuku.unbindUserService(args, connection, true) }
                 runCatching { Shizuku.unbindUserService(args, connection, false) }

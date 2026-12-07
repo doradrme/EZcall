@@ -7,6 +7,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReceiverCallOwnerTest {
+    @Test fun connectionTestSkipsLegacyLinksEvenWhenTheyComeFirst() {
+        val legacy = ReceiverLink("old")
+        val updated = ReceiverLink("new", supportsPingReply = true)
+        assertNull(connectionTestTarget(emptyList()))
+        assertNull(connectionTestTarget(listOf(legacy)))
+        assertEquals(updated, connectionTestTarget(listOf(legacy, updated)))
+        assertNull(connectionTestTarget(listOf(ReceiverLink(updated.id))))
+    }
+
     @Test fun onlyAnOptedInConnectionGetsAudioRetryNotices() {
         val oldReceiver = ReceiverLink("iphone")
         val upgradedReceiver = ReceiverLink("android").apply { supportsAudioRetry = true }

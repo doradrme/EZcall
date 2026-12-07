@@ -154,4 +154,12 @@
     <string name="r_handset_audio_warning">Call Audio is not ready. You may not hear the call on this phone. Use the sending Android phone for audio.</string>
     <string name="r_default_call_sim_hint">Set the default calling SIM in Settings on the sending Android phone.</string>
     <string name="r_receiver">Receiver</string>
+    <string name="r_call_sim">Calling SIM</string>
+    <string name="r_sim_always_ask">Always ask</string>
+    <string name="r_select_all_contacts">Select all</string>
+    <string name="r_deselect_all_contacts">Deselect all</string>
+    <string name="r_end_on_sender">Decline or end this call on the sending phone.</string>
+    <string name="r_sms_read_partial">The sending phone could not update the read status of every message.</string>
+    <string name="r_sms_read_unconfirmed">The sending phone did not confirm the read status update.</string>
+    <string name="r_sending_connection_report">Sending test report…</string>
 </resources>

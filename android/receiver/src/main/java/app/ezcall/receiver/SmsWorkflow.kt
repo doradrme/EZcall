@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.Normalizer
 
 internal data class SmsLocal(
     val read: Map<String, Boolean> = emptyMap(),
@@ -17,8 +18,10 @@ internal data class SmsLocal(
     val mirrorRead: Boolean = false,
     val pinned: Set<String> = emptySet(),
     val archived: Set<String> = emptySet(),
+    val deletedRows: Map<String, Set<Long>> = emptyMap(),
 ) {
     fun unread(sms: ReceivedSms) = sms.direction == "in" && !(read[sms.id] ?: sms.read ?: true)
+    fun isDeleted(sms: ReceivedSms) = sms.id in deleted || sms.row?.let { deletedRows[sms.id]?.contains(it) } == true
 
     fun deleting(ids: Set<String>) = copy(read = read - ids, pending = pending - ids,
         deleted = deleted + ids, starred = starred - ids)
@@ -28,6 +31,7 @@ internal data class SmsLocal(
         .put("muted", JSONArray(muted)).put("blocked", JSONArray(blocked))
         .put("folders", JSONObject(folders)).put("mirrorRead", mirrorRead)
         .put("pinned", JSONArray(pinned)).put("archived", JSONArray(archived))
+        .put("deletedRows", JSONObject(deletedRows.mapValues { JSONArray(it.value) }))
 
     companion object {
         fun decode(json: JSONObject?): SmsLocal {
@@ -41,7 +45,11 @@ internal data class SmsLocal(
             }
             return SmsLocal(map("read") { it as? Boolean }, set("pending"), set("deleted"), set("starred"),
                 set("muted"), set("blocked"), map("folders") { it as? String }, json.optBoolean("mirrorRead"),
-                set("pinned"), set("archived"))
+                set("pinned"), set("archived"), map("deletedRows") { value ->
+                    (value as? JSONArray)?.let { rows ->
+                        (0 until rows.length()).mapNotNull { rows.optLong(it, -1).takeIf { row -> row > 0 } }.toSet()
+                    }
+                })
         }
     }
 }
@@ -50,30 +58,101 @@ internal fun matchingSms(messages: List<ReceivedSms>, name: String, query: Strin
     messages.firstOrNull { it.body.contains(query, ignoreCase = true) }
         ?: messages.firstOrNull { name.contains(query, ignoreCase = true) || it.address.matchesReceiverNumber(query) }
 
-internal fun ReceiverData.newSyncedSmsAlerts(previous: ReceiverData, rows: Collection<ReceivedSms>, now: Long): List<ReceivedSms> {
-    if (!previous.smsImportComplete || rows.isEmpty()) return emptyList()
+internal fun ReceiverData.newSyncedSmsAlerts(previous: ReceiverData, rows: Collection<ReceivedSms>, now: Long,
+                                            importStarted: Long? = null): List<ReceivedSms> {
+    val earliest = if (importStarted == null && previous.smsImportComplete) now - 180_000
+        else maxOf(now - 180_000, importStarted ?: return emptyList())
     val known = previous.messages.mapTo(mutableSetOf()) { it.id }
-    val fresh = rows.filter { it.direction == "in" && it.date in (now - 180_000)..(now + 60_000) && it.id !in known }
+    val knownRows = previous.messages.mapNotNullTo(mutableSetOf()) { it.row }
+    val fresh = rows.filter { it.direction == "in" && it.read != true && it.date in earliest..(now + 60_000) &&
+        it.id !in known && it.row?.let(knownRows::contains) != true }
         .mapTo(mutableSetOf()) { it.id }
     return messages.filter { it.id in fresh && it.read != true && smsLocal.unread(it) }
 }
 
 internal data class ScheduledMessage(val id: String, val at: Long, val address: String, val state: String)
 
+internal data class SmsReadRequest(val id: String, val read: Boolean, val ids: Set<String>) {
+    fun applyTo(data: ReceiverData, applied: Set<String>): Pair<ReceiverData, Boolean> {
+        val local = data.smsLocal
+        val acknowledged = ids.filter { local.read[it] == read }.toSet()
+        val accepted = acknowledged.intersect(applied)
+        val messages = data.messages.map { if (it.id in accepted) it.copy(read = read) else it }
+        val next = data.copy(messages = messages, smsLocal = local.copy(
+            read = local.read - accepted, pending = local.pending - acknowledged))
+        return next to (accepted != acknowledged)
+    }
+}
+
 // Keep these patterns in sync with iPhone's SMSCode.
 private val otpKeyword = Regex("""(?<![\p{L}\p{M}])(?:code|passcode|otp|pin|verification|کد(?:[‌ ]?(?:ورود|تأیید|تایید))?|رمز(?:[‌ ]?عبور)?|تحقق)(?![\p{L}\p{M}])""",
     RegexOption.IGNORE_CASE)
 private val otpDigits = Regex("""(?<![\p{L}\p{M}\p{Nd}])([\p{Nd}]{4,8})(?![\p{L}\p{M}\p{Nd}])""")
+private val otpAdjacent = Regex("""^\s*(?:is\b\s*)?[:：=–-]?\s*([A-Za-z0-9]{4,10})(?![\p{L}\p{M}\p{Nd}])""",
+    RegexOption.IGNORE_CASE)
+private val otpFormatting = Regex("""[\p{Cf}\u064B-\u065F]""")
+private val persianOtp = Regex("""(?<![\p{L}\p{M}])(?:کد[ \t]*[:：]|(?:کد[ \t]*(?:ورود|ت[اأ]یید|تصدیق|احراز[ \t]*هویت|فعال[ \t]*سازی|اعتبار[ \t]*سنجی|امنیتی|یک[ \t]*بار[ \t]*مصرف)|رمز[ \t]*(?:ورود|پویا|موقت|یک[ \t]*بار[ \t]*مصرف))(?![\p{L}\p{M}])(?:[^\p{Nd}:：\r\n]{0,60}[:：]|[ \t]*(?:شما[ \t]*)?[-–=]?))\s*([\p{Nd}]{4,8})(?![\p{L}\p{M}\p{Nd}])""")
+private val serviceOtp = Regex("""\A\s*(?:<#>\s*)?(?:(?:دیجی[ \t]*کالا|digikala|اسنپ!?|snapp!?)\s*[:：]?\s*\R[ \t]*([\p{Nd}]{4,8})|([\p{Nd}]{4,8})[ \t]*\R[ \t]*(?:دیجی[ \t]*کالا|digikala|اسنپ!?|snapp!?))\s*\z""",
+    RegexOption.IGNORE_CASE)
+private val nonLoginCode = Regex("""(?<![\p{L}\p{M}])کد[ \t]*(?:تخفیف|سفارش|رهگیری|پیگیری|مرسوله|پستی|معرفی|کالا)(?![\p{L}\p{M}])""")
 
-internal fun smsCode(text: String): String? {
-    if (SmsReaction.parse(text) != null || !otpKeyword.containsMatchIn(text)) return null
-    return otpDigits.findAll(text).filter { match ->
+private fun String.asciiOtpDigits() = codePoints().toArray().joinToString("") {
+    val digit = Character.digit(it, 10)
+    if (digit >= 0) digit.toString() else String(Character.toChars(it))
+}
+
+private fun smsNumbers(text: String) =
+    otpDigits.findAll(text).filter { match ->
         val prefix = text.substring(0, match.range.first).trimEnd()
         prefix.isEmpty() || (prefix.last() != '+' &&
             Character.getType(prefix.codePointBefore(prefix.length)) != Character.CURRENCY_SYMBOL.toInt())
-    }.map { match ->
-        match.groupValues[1].codePoints().toArray().joinToString("") { Character.digit(it, 10).toString() }
-    }.distinct().toList().singleOrNull()
+    }.map { it.groupValues[1].asciiOtpDigits() }
+
+internal fun smsCode(text: String, allowAlphanumeric: Boolean = false): String? {
+    if (SmsReaction.parse(text) != null) return null
+    val normalized = Normalizer.normalize(text, Normalizer.Form.NFC).replace(otpFormatting, "")
+        .replace('ي', 'ی').replace('ك', 'ک')
+    val labeled = persianOtp.findAll(normalized).map { it.groupValues[1].asciiOtpDigits() }.distinct().toList()
+    if (labeled.isNotEmpty()) return labeled.singleOrNull()
+    serviceOtp.matchEntire(normalized)?.let { return it.groupValues[1].ifEmpty { it.groupValues[2] }.asciiOtpDigits() }
+    if (nonLoginCode.containsMatchIn(normalized)) return null
+    val keywords = otpKeyword.findAll(normalized)
+    if (keywords.firstOrNull() == null) return null
+    val numbers = smsNumbers(normalized)
+    if (!allowAlphanumeric) return numbers.distinct().toList().singleOrNull()
+    val alphanumeric = keywords.mapNotNull { keyword ->
+        otpAdjacent.find(normalized.substring(keyword.range.last + 1))?.groupValues?.get(1)
+            ?.takeIf { it.any(Char::isLetter) && it.any(Char::isDigit) }
+    }
+    return (numbers + alphanumeric).distinct().toList().singleOrNull()
+}
+
+internal data class DomainSmsCode(val code: String, val domain: String, val embedded: Boolean)
+
+internal fun String.smsCodeOriginLine() = lineSequence().filter(String::isNotBlank).lastOrNull()?.trim()
+    ?.takeIf { it.startsWith("@") }
+
+internal fun parseDomainSmsCode(line: String, localizedDigits: Boolean = false): DomainSmsCode? {
+    val parts = line.split(Regex("""\s+"""))
+    if (parts.size !in 2..3 || !parts[0].startsWith("@") || !parts[1].startsWith("#")) return null
+    val dnsName = Regex("""(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?""")
+    fun validHost(host: String) = host.length <= 253 && host.matches(dnsName)
+    val host = parts[0].drop(1)
+    val code = parts[1].drop(1).let { if (localizedDigits) it.asciiOtpDigits() else it }
+    val embedded = parts.size == 3
+    if (!validHost(host) || !code.matches(Regex("[A-Za-z0-9]{4,10}")) || code.none(Char::isDigit) ||
+        (embedded && (parts[2].firstOrNull() !in listOf('%', '@') || !validHost(parts[2].drop(1))))) return null
+    return DomainSmsCode(code, host.lowercase(), embedded)
+}
+
+internal fun smsCopyCode(text: String): String? {
+    if (SmsReaction.parse(text) != null) return null
+    text.smsCodeOriginLine()?.let {
+        if (it.split(Regex("""\s+""")).drop(1).any { part -> part.startsWith("#") }) {
+            return parseDomainSmsCode(it, localizedDigits = true)?.code
+        }
+    }
+    return smsCode(text, allowAlphanumeric = true)
 }
 
 internal enum class SmsReaction(val phrase: String, val emoji: String, val label: Int) {
