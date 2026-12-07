@@ -1,0 +1,180 @@
+name: Verify EasyCall build 123 on iPhone
+on:
+  push:
+    branches: [iphone-layout-report]
+permissions:
+  contents: read
+jobs:
+  device:
+    runs-on: macos-26-intel
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check Swift routing and build for a connected iPhone
+        shell: bash
+        run: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          echo '::group::Verify the Swift relay protocol'
+          (
+          xcrun --sdk macosx swiftc ios/ezcall/RelayWire.swift ios/ezcall/LocalData.swift ios/ezcall/SmsWorkflow.swift ios/ezcall/RelayPasscode.swift ios/Checks/WireCheck.swift -o "$RUNNER_TEMP/ezcall-wire-check"
+          "$RUNNER_TEMP/ezcall-wire-check" tests/protocol-v1.json tests/protocol-scenario.json
+          )
+          echo '::endgroup::'
+
+          echo '::group::Verify call playback buffering'
+          (
+          xcrun --sdk macosx swiftc ios/ezcall/RelayWire.swift ios/ezcall/CallAudio.swift ios/Checks/AudioJitterCheck.swift -o "$RUNNER_TEMP/ezcall-audio-check"
+          "$RUNNER_TEMP/ezcall-audio-check"
+          )
+          echo '::endgroup::'
+
+          echo '::group::Verify contact-copy rules'
+          (
+          xcrun --sdk macosx swiftc ios/ezcall/ContactRules.swift tests/contact-rules.swift -o "$RUNNER_TEMP/ezcall-contact-check"
+          "$RUNNER_TEMP/ezcall-contact-check"
+          )
+          echo '::endgroup::'
+
+          echo '::group::Verify CallKit routing'
+          (
+          xcrun swift ios/Checks/CallRoutingCheck.swift
+          )
+          echo '::endgroup::'
+
+          echo '::group::Verify default calling and messaging links'
+          (
+          xcrun --sdk macosx swiftc ios/ezcall/DialLink.swift ios/Checks/DialLinkCheck.swift -o "$RUNNER_TEMP/ezcall-link-check"
+          "$RUNNER_TEMP/ezcall-link-check"
+          python3 - <<'PY'
+          import plistlib
+          with open("ios/EzcallDefaultCalling.entitlements", "rb") as file:
+              app = plistlib.load(file)
+          with open("ios/EzcallAppGroup.entitlements", "rb") as file:
+              widget = plistlib.load(file)
+          for capability in ("calling-app", "messaging-app"):
+              key = "com.apple.developer." + capability
+              assert app[key] is True and key not in widget, key
+          with open("ios/EzcallAutoFill.entitlements", "rb") as file:
+              autofill = plistlib.load(file)
+          with open("ios/Ezcall.entitlements", "rb") as file:
+              debug = plistlib.load(file)
+          group = "com.apple.security.application-groups"
+          assert app[group] == widget[group] == autofill[group] == ["group.$(EZCALL_BUNDLE_IDENTIFIER)"]
+          provider = "com.apple.developer.authentication-services.autofill-credential-provider"
+          assert app[provider] is debug[provider] is autofill[provider] is True and provider not in widget
+          assert app["com.apple.developer.siri"] is True
+          PY
+          )
+          echo '::endgroup::'
+
+          echo '::group::Verify Live Activity state'
+          (
+          xcrun --sdk macosx swiftc ios/ezcallWidgets/RelayActivityAttributes.swift ios/ezcallWidgets/WidgetConnection.swift ios/Checks/LiveStatusCheck.swift -o "$RUNNER_TEMP/ezcall-status-check"
+          "$RUNNER_TEMP/ezcall-status-check"
+          )
+          echo '::endgroup::'
+
+          echo '::group::Verify iPhone update policy'
+          (
+          xcrun --sdk macosx swiftc ios/ezcall/IOSUpdatePolicy.swift ios/Checks/UpdatePolicyCheck.swift -o "$RUNNER_TEMP/ezcall-update-check"
+          "$RUNNER_TEMP/ezcall-update-check"
+          )
+          echo '::endgroup::'
+
+          echo '::group::Build for a physical iPhone or iPad'
+          (
+          xcodebuild -version | tee "$RUNNER_TEMP/xcode-version.txt"
+          xcodebuild -project ios/ezcall.xcodeproj -scheme ezcall -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/ezcallBuild" \
+            CURRENT_PROJECT_VERSION=123 CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/xcode.log"
+          )
+          echo '::endgroup::'
+
+          echo '::group::Verify the iOS SDK and localized Siri examples'
+          (
+          app="$RUNNER_TEMP/ezcallBuild/Build/Products/Release-iphoneos/ezcall.app"
+          sdk="$(plutil -extract DTSDKName raw "$app/Info.plist")"
+          sdk_version="${sdk#iphoneos}"
+          test "${sdk_version%%.*}" -ge 26
+          for language in en fa ar es fr tr it; do
+            vocabulary="$app/$language.lproj/AppIntentVocabulary.plist"
+            test "$(plutil -extract IntentPhrases.0.IntentName raw "$vocabulary")" = INStartCallIntent
+            example="$(plutil -extract IntentPhrases.0.IntentExamples.0 raw "$vocabulary")"
+            test -n "$example"
+          done
+          )
+          echo '::endgroup::'
+
+          echo '::group::Package and check the unsigned IPA'
+          (
+          app="$RUNNER_TEMP/ezcallBuild/Build/Products/Release-iphoneos/ezcall.app"
+          test "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" = EasyCall
+          test "$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw "$app/Info.plist")" = EzcallAppIcon
+          test "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$app/Info.plist")" = app.xcall.relay.widget
+          test "$(plutil -extract CFBundleURLTypes.1.CFBundleURLSchemes.0 raw "$app/Info.plist")" = im
+          test "$(plutil -extract INIntentsSupported.0 raw "$app/Info.plist")" = INStartCallIntent
+          test "$(plutil -extract INIntentsRestrictedWhileLocked.0 raw "$app/Info.plist")" = INStartCallIntent
+          test -n "$(plutil -extract NSSiriUsageDescription raw "$app/Info.plist")"
+          test "$(plutil -extract NSSupportsLiveActivities raw "$app/Info.plist")" = true
+          test "$(plutil -extract ITSAppUsesNonExemptEncryption raw "$app/Info.plist")" = false
+          siri_metadata="$app/Metadata.appintents/extract.actionsdata"
+          test -s "$siri_metadata"
+          grep -aFq 'CallThroughAndroidIntent' "$siri_metadata"
+          grep -aFq 'SendAndroidSMSIntent' "$siri_metadata"
+          grep -aFq 'SetEasyCallHotspotIntent' "$siri_metadata"
+          xcrun lipo "$app/ezcall" -verify_arch arm64
+          widget="$app/PlugIns/ezcallWidgets.appex"
+          autofill="$app/PlugIns/ezcallAutoFill.appex"
+          for bundle in "$app" "$widget" "$autofill"; do
+            test "$(plutil -extract MinimumOSVersion raw "$bundle/Info.plist")" = 16.0
+            test "$(plutil -extract UIDeviceFamily.0 raw "$bundle/Info.plist")" = 1
+            test "$(plutil -extract UIDeviceFamily.1 raw "$bundle/Info.plist")" = 2
+            test ! -e "$bundle/embedded.mobileprovision"
+            test ! -e "$bundle/_CodeSignature"
+            executable="$(plutil -extract CFBundleExecutable raw "$bundle/Info.plist")"
+            if codesign --display "$bundle/$executable" 2>/dev/null; then
+              codesign --remove-signature "$bundle/$executable"
+            fi
+          done
+          test "$(plutil -extract CFBundleDisplayName raw "$widget/Info.plist")" = EasyCall
+          test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$widget/Info.plist")" = com.apple.widgetkit-extension
+          test "$(plutil -extract CFBundleIdentifier raw "$widget/Info.plist")" = "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist").widgets"
+          test "$(plutil -extract EzcallWidgetGroup raw "$widget/Info.plist")" = "group.$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")"
+          test "$(plutil -extract EzcallWidgetGroup raw "$app/Info.plist")" = "$(plutil -extract EzcallWidgetGroup raw "$widget/Info.plist")"
+          test "$(plutil -extract CFBundleShortVersionString raw "$widget/Info.plist")" = "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")"
+          test "$(plutil -extract CFBundleVersion raw "$widget/Info.plist")" = "$(plutil -extract CFBundleVersion raw "$app/Info.plist")"
+          xcrun lipo "$widget/ezcallWidgets" -verify_arch arm64
+          grep -aFq 'SetEasyCallHotspotIntent' "$widget/Metadata.appintents/extract.actionsdata"
+          test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$autofill/Info.plist")" = com.apple.authentication-services-credential-provider-ui
+          test "$(plutil -extract NSExtension.NSExtensionAttributes.ASCredentialProviderExtensionCapabilities.ProvidesOneTimeCodes raw "$autofill/Info.plist")" = true
+          test "$(plutil -extract CFBundleIdentifier raw "$autofill/Info.plist")" = "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist").autofill"
+          test "$(plutil -extract EzcallWidgetGroup raw "$autofill/Info.plist")" = "$(plutil -extract EzcallWidgetGroup raw "$app/Info.plist")"
+          test "$(plutil -extract CFBundleVersion raw "$autofill/Info.plist")" = "$(plutil -extract CFBundleVersion raw "$app/Info.plist")"
+          xcrun lipo "$autofill/ezcallAutoFill" -verify_arch arm64
+          package="$(mktemp -d)"
+          mkdir "$package/Payload"
+          ditto "$app" "$package/Payload/ezcall.app"
+          mkdir "$RUNNER_TEMP/ezcall-sideload"
+          version="$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")"
+          build="$(plutil -extract CFBundleVersion raw "$app/Info.plist")"
+          ipa="ezcall-$version-$build-unsigned.ipa"
+          cd "$RUNNER_TEMP/ezcall-sideload"
+          ditto -c -k --norsrc --keepParent "$package/Payload" "$ipa"
+          unzip -tqq "$ipa"
+          shasum -a 256 "$ipa" > SHA256SUMS
+          shasum -a 256 -c SHA256SUMS
+          echo "artifact-name=ezcall-unsigned" >> "$GITHUB_OUTPUT"
+          )
+          echo '::endgroup::'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ezcall-123-device-unsigned
+          path: |
+            ${{ runner.temp }}/ezcall-sideload/
+            ${{ runner.temp }}/xcode-version.txt
+          if-no-files-found: error
+          retention-days: 7
