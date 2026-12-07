@@ -670,8 +670,10 @@ struct EzcallApp: App {
     }
 
     private func compactHomeTabs(landscape: Bool) -> some View {
-        ZStack {
-            phoneAndMessagePanes(preview: showsMessagePreview && tab != .messages, landscape: landscape, phone: phonePages)
+        let preview = showsMessagePreview && tab != .messages
+        let landscapePreview = preview && landscape
+        return ZStack {
+            phoneAndMessagePanes(preview: preview, landscape: landscape, phone: phonePages(landscapePreview: landscapePreview))
                 .opacity(tab == .messages ? 0 : 1)
                 .allowsHitTesting(tab != .messages)
                 .accessibilityHidden(tab == .messages)
@@ -681,16 +683,18 @@ struct EzcallApp: App {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if tab == .messages {
                 if messagePath.isEmpty { messageDock }
-            } else if #available(iOS 26, *) {
-                nativePhoneDock
-            } else {
-                HStack(spacing: 8) {
-                    messageSwitch()
-                    legacyCallTabs
+            } else if !landscapePreview {
+                if #available(iOS 26, *) {
+                    nativePhoneDock
+                } else {
+                    HStack(spacing: 8) {
+                        messageSwitch()
+                        callTabs()
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .environment(\.layoutDirection, .leftToRight)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .environment(\.layoutDirection, .leftToRight)
             }
         }
     }
@@ -736,12 +740,14 @@ struct EzcallApp: App {
                 phone
                     .frame(width: paneWidth, height: paneHeight)
                 if preview {
-                    homeContent(.messages, preview: true)
+                    homeContent(.messages, preview: true, landscapePreview: sideBySide)
                         .frame(width: paneWidth, height: paneHeight)
                         .transition(reduceMotion ? .opacity : .move(edge: sideBySide ? .trailing : .bottom).combined(with: .opacity))
                 }
             }
-            .background { if preview { Color(uiColor: .secondarySystemBackground) } }
+            .background {
+                if preview { Color(uiColor: sideBySide ? .systemBackground : .secondarySystemBackground) }
+            }
             .animation(previewAnimation, value: preview)
         }
     }
@@ -750,14 +756,22 @@ struct EzcallApp: App {
         reduceMotion ? .easeOut(duration: 0.18) : .spring(response: 0.36, dampingFraction: 0.86)
     }
 
-    private var phonePages: some View {
+    private func phonePages(landscapePreview: Bool) -> some View {
         let combined = showsMessagePreview && tab != .messages
         return TabView(selection: phoneSelection) {
             ForEach(HomeTab.allCases.filter { $0 != .messages }, id: \.self) { item in
-                homeContent(item, combined: combined, dockVisible: !combined)
+                homeContent(item, combined: combined, dockVisible: !combined, landscapePreview: landscapePreview)
                     .toolbar(.hidden, for: .tabBar)
                     .tabItem { Label(LocalizedStringKey(item.rawValue), systemImage: item.icon) }
                     .tag(item)
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if landscapePreview {
+                callTabs(compact: true)
+                    .frame(maxWidth: 323)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
             }
         }
     }
@@ -792,12 +806,11 @@ struct EzcallApp: App {
             .environment(\.layoutDirection, language.direction)
     }
 
-    private func messageSwitch(diameter: CGFloat = 50) -> some View {
-        Image(systemName: tab == .messages || showsMessagePreview ? "message.fill" : "phone.fill")
+    @ViewBuilder private func messageSwitch(diameter: CGFloat = 50, inToolbar: Bool = false) -> some View {
+        let control = Image(systemName: tab == .messages || showsMessagePreview ? "message.fill" : "phone.fill")
             .font(.title3.weight(.semibold))
             .foregroundStyle(tab == .messages || showsMessagePreview ? Color.accentColor : .primary)
             .frame(width: diameter, height: diameter)
-            .capsuleGlass()
             .contentShape(Circle())
             .gesture(
                 LongPressGesture(minimumDuration: 0.45, maximumDistance: 12)
@@ -814,20 +827,25 @@ struct EzcallApp: App {
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { toggleMessages() }
             .accessibilityAction(named: Text("Preview Messages")) { openMessagePreview() }
+        if inToolbar { control }
+        else { control.capsuleGlass() }
     }
 
-    private var legacyCallTabs: some View {
-        HStack(spacing: 0) {
+    private func callTabs(compact: Bool = false) -> some View {
+        let itemLayout = compact ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 3))
+        return HStack(spacing: 0) {
             ForEach(HomeTab.allCases.filter { $0 != .messages }, id: \.self) { item in
                 Button { tab = item } label: {
-                    VStack(spacing: 3) {
+                    itemLayout {
                         Image(systemName: item.icon).font(.body.weight(.semibold))
-                        Text(LocalizedStringKey(item.rawValue))
-                            .font(.caption.weight(.medium))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
+                        if !compact || tab == item {
+                            Text(LocalizedStringKey(item.rawValue))
+                                .font(.caption.weight(.medium))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                        }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .frame(maxWidth: .infinity, minHeight: compact ? 44 : 50)
                     .background {
                         if tab == item {
                             Capsule().fill(Color.accentColor.opacity(0.18))
@@ -838,10 +856,11 @@ struct EzcallApp: App {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(tab == item ? Color.accentColor : .primary)
+                .accessibilityLabel(LocalizedStringKey(item.rawValue))
                 .accessibilityAddTraits(tab == item ? .isSelected : [])
             }
         }
-        .padding(4)
+        .padding(compact ? .horizontal : .all, 4)
         .capsuleGlass()
         .environment(\.layoutDirection, language.direction)
         .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.83), value: tab)
@@ -859,19 +878,22 @@ struct EzcallApp: App {
 
     @ViewBuilder
     private func homeContent(_ item: HomeTab, preview: Bool = false, actionsInDock: Bool = false,
-                             combined: Bool = false, dockVisible: Bool = false) -> some View {
+                             combined: Bool = false, dockVisible: Bool = false, landscapePreview: Bool = false) -> some View {
+        let combinedTitle = combined && !landscapePreview
         switch item {
         case .keypad:
             NavigationStack {
                 homeActions(KeypadView(relay: relay, bottomClearance: dockVisible ? nativeDockClearance : 0)
-                    .navigationTitle("Calls & Messages")
-                    .navigationBarTitleDisplayMode(.inline), messages: combined, settings: combined)
+                    .navigationTitle(LocalizedStringKey(combinedTitle ? "Calls & Messages" : "Keypad"))
+                    .navigationBarTitleDisplayMode(.inline), messages: combinedTitle, settings: combined,
+                    messageSwitchInToolbar: landscapePreview)
                     .toolbar(combined ? .visible : .hidden, for: .navigationBar)
             }
         case .recents:
             NavigationStack {
-                homeActions(RecentsView(relay: relay, showsMissedCalls: $showsMissedCalls, combinedMessages: combined,
-                                       openSettings: openSettings), messages: combined, dockVisible: dockVisible)
+                homeActions(RecentsView(relay: relay, showsMissedCalls: $showsMissedCalls, combinedMessages: combinedTitle,
+                                       openSettings: openSettings), messages: combinedTitle, dockVisible: dockVisible,
+                            messageSwitchInToolbar: landscapePreview)
             }
                 .id(callListID)
         case .contacts:
@@ -882,22 +904,26 @@ struct EzcallApp: App {
                         if let number { relay.dial(number, sceneID: sceneID) }
                     }
                 } else {
-                    homeActions(ContactsView(relay: relay, combinedMessages: combined), messages: combined, dockVisible: dockVisible)
+                    homeActions(ContactsView(relay: relay, combinedMessages: combinedTitle), messages: combinedTitle,
+                                dockVisible: dockVisible, messageSwitchInToolbar: landscapePreview)
                 }
             }
         case .search:
             NavigationStack {
                 homeActions(ContactsView(relay: relay, searchesCalls: true, search: $contactQuery,
-                                         combinedMessages: combined), messages: combined, dockVisible: dockVisible)
+                                         combinedMessages: combinedTitle), messages: combinedTitle, dockVisible: dockVisible,
+                            messageSwitchInToolbar: landscapePreview)
             }
                 .id(searchListID)
         case .messages:
             NavigationStack(path: $messagePath) {
                 homeActions(MessagesView(relay: relay, composing: $composingMessage, search: $messageSearch,
                                          selectingThreads: $selectingMessageThreads, filter: $messageFilter,
-                                         showingScheduledSMS: $showingScheduledSMS, preview: preview, actionsInDock: actionsInDock),
-                            messages: !preview, settings: !preview, dockVisible: preview || actionsInDock)
-                    .toolbar(preview ? .hidden : .automatic, for: .navigationBar)
+                                         showingScheduledSMS: $showingScheduledSMS, preview: preview,
+                                         actionsInDock: actionsInDock, landscapePreview: landscapePreview),
+                            messages: !preview || landscapePreview, settings: !preview,
+                            dockVisible: !landscapePreview && (preview || actionsInDock))
+                    .toolbar(preview && !landscapePreview ? .hidden : .automatic, for: .navigationBar)
             }
         }
     }
@@ -913,17 +939,20 @@ struct EzcallApp: App {
     }
 
     private func homeActions<Content: View>(_ content: Content, messages: Bool = false, settings: Bool = true,
-                                            dockVisible: Bool = false) -> some View {
+                                            dockVisible: Bool = false, messageSwitchInToolbar: Bool = false) -> some View {
         let rtl = language.direction == .rightToLeft
         return homeScrollContent(content, dockVisible: dockVisible).toolbar {
             if settings {
                 ToolbarItem(placement: rtl ? .navigationBarTrailing : .navigationBarLeading) {
-                    Button(action: openSettings) {
-                        Image(systemName: "gearshape").font(.title3.weight(.semibold))
-                            .frame(minWidth: 44, minHeight: 44)
+                    HStack(spacing: 0) {
+                        Button(action: openSettings) {
+                            Image(systemName: "gearshape").font(.title3.weight(.semibold))
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .accessibilityLabel("Settings")
+                        .tint(Color.primary)
+                        if messageSwitchInToolbar { messageSwitch(diameter: 44, inToolbar: true) }
                     }
-                    .accessibilityLabel("Settings")
-                    .tint(Color.primary)
                 }
             }
             if messages {
@@ -1746,6 +1775,7 @@ private struct LegacyKeypadDeleteStyle: PrimitiveButtonStyle {
 @MainActor
 private struct KeypadView: View {
     @Environment(\.relaySceneID) private var sceneID
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @ObservedObject var relay: RelayController
     let bottomClearance: CGFloat
     @Environment(\.scenePhase) private var scenePhase
@@ -1799,33 +1829,42 @@ private struct KeypadView: View {
     var body: some View {
         GeometryReader { proxy in
             let keypadSpace = CGSize(width: proxy.size.width, height: max(0, proxy.size.height - bottomClearance))
-            let key = Self.keySize(for: keypadSpace)
+            let landscape = verticalSizeClass == .compact && keypadSpace.width >= 320
             ScrollView {
-                VStack(spacing: 0) {
-                    lineSelector
-                        .frame(maxWidth: key * 3.72, minHeight: 44, alignment: .leading)
-                        .padding(.top, 8)
-                    Spacer(minLength: 16)
-                    display
-                    carrierResponse
-                    Spacer(minLength: 16)
-                    Grid(horizontalSpacing: key * 0.36, verticalSpacing: key * 0.2) {
-                        ForEach(0..<4, id: \.self) { row in
-                            GridRow {
-                                ForEach(0..<3, id: \.self) { column in
-                                    let (digit, letters) = keys[row * 3 + column]
-                                    digitKey(digit, letters: letters, size: key)
+                Group {
+                    if landscape {
+                        HStack(alignment: .center, spacing: 12) {
+                            VStack(spacing: 6) {
+                                lineSelector
+                                display
+                                carrierResponse
+                                HStack(spacing: 5) {
+                                    addContactKey(size: 44)
+                                    callKey(size: 44)
+                                    deleteKey(size: 44)
                                 }
+                                .environment(\.layoutDirection, .leftToRight)
                             }
+                            digitGrid(size: 44, landscape: true)
                         }
-                        GridRow {
-                            addContactKey(size: key)
-                            callKey(size: key)
-                            deleteKey(size: key)
+                        .frame(maxWidth: 540)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 4)
+                        .padding(.bottom, bottomClearance)
+                    } else {
+                        let key = Self.keySize(for: keypadSpace)
+                        VStack(spacing: 0) {
+                            lineSelector
+                                .frame(maxWidth: key * 3.72, minHeight: 44, alignment: .leading)
+                                .padding(.top, 8)
+                            Spacer(minLength: 16)
+                            display
+                            carrierResponse
+                            Spacer(minLength: 16)
+                            digitGrid(size: key, landscape: false)
                         }
+                        .padding(.bottom, 24 + bottomClearance)
                     }
-                    .environment(\.layoutDirection, .leftToRight)
-                    .padding(.bottom, 24 + bottomClearance)
                 }
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
@@ -1883,6 +1922,27 @@ private struct KeypadView: View {
             }
             .presentationDetents([.medium, .large])
         }
+    }
+
+    private func digitGrid(size: CGFloat, landscape: Bool) -> some View {
+        Grid(horizontalSpacing: landscape ? 8 : size * 0.36, verticalSpacing: landscape ? 6 : size * 0.2) {
+            ForEach(0..<4, id: \.self) { row in
+                GridRow {
+                    ForEach(0..<3, id: \.self) { column in
+                        let (digit, letters) = keys[row * 3 + column]
+                        digitKey(digit, letters: letters, size: size)
+                    }
+                }
+            }
+            if !landscape {
+                GridRow {
+                    addContactKey(size: size)
+                    callKey(size: size)
+                    deleteKey(size: size)
+                }
+            }
+        }
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     private static func keySize(for size: CGSize) -> CGFloat {
@@ -2454,6 +2514,9 @@ private struct RelaySettings: View {
     @State private var confirmTestReport = false
     @State private var sendingTestReport = false
     @State private var testReportStatus: String?
+    @State private var confirmBugReport = false
+    @State private var sendingBugReport = false
+    @State private var bugReportStatus: LocalizedStringKey?
     @State private var importingDeviceContacts = false
 
     var body: some View {
@@ -2514,6 +2577,34 @@ private struct RelaySettings: View {
             }
 
             Section("Support") {
+                Button { confirmBugReport = true } label: {
+                    if sendingBugReport {
+                        ProgressView("Send Bug Report")
+                    } else {
+                        Label("Send Bug Report", systemImage: "paperplane")
+                    }
+                }
+                .disabled(sendingBugReport)
+                .alert("Send Bug Report", isPresented: $confirmBugReport) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Send Bug Report") {
+                        sendingBugReport = true
+                        bugReportStatus = nil
+                        Task { @MainActor in
+                            let sent: Bool
+                            if let report = relay.bugReport() {
+                                sent = await relay.uploadDiagnosticReport(report)
+                            } else {
+                                sent = false
+                            }
+                            bugReportStatus = sent ? "Bug report sent." : "Could not send the bug report. Please try again."
+                            sendingBugReport = false
+                        }
+                    }
+                } message: {
+                    Text("Send your phone model, software versions, and recent Bluetooth and call connection events to EasyCall?")
+                }
+                if let bugReportStatus { Text(bugReportStatus).font(.footnote).foregroundStyle(.secondary) }
                 if let report = relay.lastCallAudioReport {
                     ShareLink(item: report) {
                         Label("Share Last Call Audio Report", systemImage: "square.and.arrow.up")
@@ -2604,7 +2695,7 @@ private struct RelaySettings: View {
                         Button("Send test report") {
                             sendingTestReport = true
                             Task { @MainActor in
-                                let sent = await relay.uploadConnectionTestReport(report)
+                                let sent = await relay.uploadDiagnosticReport(report)
                                 testReportStatus = sent ? "Test report sent." : "Could not send the test report. Please try again."
                                 sendingTestReport = false
                             }

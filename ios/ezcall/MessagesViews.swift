@@ -84,6 +84,7 @@ struct MessagesView: View {
     @Binding var showingScheduledSMS: Bool
     let preview: Bool
     let actionsInDock: Bool
+    let landscapePreview: Bool
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var deleteIDs: Set<String> = []
     @State private var selectedThreads: Set<String> = []
@@ -147,17 +148,18 @@ struct MessagesView: View {
             }
         }
         .navigationTitle("Messages")
+        .navigationBarTitleDisplayMode(landscapePreview ? .inline : .automatic)
         .navigationDestination(for: MessageDestination.self) { destination in
             ConversationView(relay: relay, address: destination.address, messageID: destination.messageID)
         }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .top, spacing: 0) {
-            if preview && !selectingThreads { inboxActions }
+            if preview && !landscapePreview && !selectingThreads { inboxActions }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if selectingThreads {
                 threadSelectionActions
-            } else if !preview && !actionsInDock {
+            } else if landscapePreview || (!preview && !actionsInDock) {
                 inboxActions
             }
         }
@@ -176,7 +178,8 @@ struct MessagesView: View {
     }
 
     private var inboxActions: some View {
-        MessageInboxActions(search: $search, canCompose: relay.isPaired) { composing = true }
+        MessageInboxActions(search: $search, canCompose: relay.isPaired, height: landscapePreview ? 44 : 50) { composing = true }
+            .frame(maxWidth: landscapePreview ? 338 : .infinity)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
     }

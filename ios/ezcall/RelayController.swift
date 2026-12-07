@@ -93,7 +93,7 @@ struct ConnectionTestStep {
     }
 }
 
-private final class ConnectionTestUpload: NSObject, URLSessionTaskDelegate {
+private final class DiagnosticReportUpload: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
@@ -510,6 +510,14 @@ final class RelayController: NSObject, ObservableObject {
     private var restoredPeripheral: CBPeripheral?
     private var resettingSubscriptions = Set<CBUUID>()
     private var cancellingConnection = false
+    private static let diagnosticEventsKey = "ezcall.receiverDiagnosticEvents"
+
+    private enum DiagnosticEvent: String {
+        case disconnected = "ble_disconnected"
+        case linkReset = "ble_link_reset"
+        case authenticated = "ble_authenticated"
+        case audioActive = "call_audio_active"
+    }
     private var discoveringRelay = false
     private var discoveredRelayService: CBService?
     private var controlOutput: CBCharacteristic?
@@ -1091,10 +1099,7 @@ final class RelayController: NSObject, ObservableObject {
             testFailure = nil
         }
         if let issue {
-            let bluetoothError = (error as NSError?).flatMap {
-                ["CBErrorDomain", "CBATTErrorDomain"].contains($0.domain) && (0...65_535).contains($0.code) ? $0.code : nil
-            }
-            testFailure = (stage, issue, bluetoothError)
+            testFailure = (stage, issue, bluetoothErrorCode(error))
         }
         appendConnectionStep(stage.rawValue, issue: issue, code: issue == nil ? nil : testFailure?.2)
     }
@@ -1205,14 +1210,52 @@ final class RelayController: NSObject, ObservableObject {
         return try? JSONSerialization.data(withJSONObject: fields)
     }
 
-    func uploadConnectionTestReport(_ data: Data) async -> Bool {
+    private func bluetoothErrorCode(_ error: Error?) -> Int? {
+        guard let error = error as NSError?, [CBErrorDomain, CBATTErrorDomain].contains(error.domain),
+              (0...65_535).contains(error.code) else { return nil }
+        return error.code
+    }
+
+    private func recordDiagnostic(_ event: DiagnosticEvent, error: Error? = nil, isReconnecting: Bool? = nil) {
+        let identity = diagnosticIdentity(connectionTestProfile())
+        let recent = recentDiagnostics(for: identity)
+        var entry: [String: Any] = [
+            "code": event.rawValue, "at_ms": Int64(Date().timeIntervalSince1970 * 1000),
+            "during_call": activeCall != nil || sentOutgoingCall != nil || audioCallID != nil || callReconnecting
+        ]
+        if let status = bluetoothErrorCode(error) { entry["status"] = status }
+        if let isReconnecting { entry["system_reconnecting"] = isReconnecting }
+        UserDefaults.standard.set(["device": identity, "events": Array(recent.suffix(39)) + [entry]],
+                                  forKey: Self.diagnosticEventsKey)
+    }
+
+    func bugReport() -> Data? {
+        let profile = connectionTestProfile()
+        let events = recentDiagnostics(for: diagnosticIdentity(profile))
+            .sorted { ($0["at_ms"] as? Int64 ?? 0) < ($1["at_ms"] as? Int64 ?? 0) }
+        return try? JSONSerialization.data(withJSONObject: [
+            "schema": 3, "device": profile, "events": events
+        ])
+    }
+
+    private func diagnosticIdentity(_ profile: [String: Any]) -> [String] {
+        ["model", "os", "firmware", "app", "app_build"].map { profile[$0] as? String ?? "" }
+    }
+
+    private func recentDiagnostics(for identity: [String]) -> [[String: Any]] {
+        let stored = UserDefaults.standard.dictionary(forKey: Self.diagnosticEventsKey)
+        guard stored?["device"] as? [String] == identity else { return [] }
+        return stored?["events"] as? [[String: Any]] ?? []
+    }
+
+    func uploadDiagnosticReport(_ data: Data) async -> Bool {
         guard let url = URL(string: "https://ezcall-push.chbkn.dev/v1/reports") else { return false }
         var request = URLRequest(url: url, timeoutInterval: 12)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = data
         do {
-            let (_, response) = try await URLSession.shared.data(for: request, delegate: ConnectionTestUpload())
+            let (_, response) = try await URLSession.shared.data(for: request, delegate: DiagnosticReportUpload())
             return (response as? HTTPURLResponse)?.statusCode == 204
         } catch { return false }
     }
@@ -2664,6 +2707,7 @@ final class RelayController: NSObject, ObservableObject {
     private func dropPeer(_ reason: String, rejectDuringPairing: Bool = false) {
         feedback = reason
         guard let peripheral, !cancellingConnection else { return }
+        recordDiagnostic(.linkReset)
         if (isPairing && rejectDuringPairing) || (isPaired && handshake != .authenticated) {
             rejected = rejected.filter { $0.value > Date() }
             if rejected.count < 32 {
@@ -3001,6 +3045,7 @@ final class RelayController: NSObject, ObservableObject {
         handshakeDeadline = nil
         handshake = .authenticated
         status = .connected
+        recordDiagnostic(.authenticated)
         syncPushRoutes()
         if audioSubscriptionFailed, let peripheral, let audioOutput {
             subscribe(to: audioOutput, on: peripheral)
@@ -3284,6 +3329,7 @@ final class RelayController: NSObject, ObservableObject {
             guard route.id == audioCallID, route.audio_session == audioSession, route.ready_id == pendingReadyID,
                   callAudioEngineRunning, !callReconnecting, ["normal", "redirect"].contains(route.mode) else { return }
             callAudioActive = true
+            recordDiagnostic(.audioActive)
             feedback = nil
             audioReport?.add("Sender call audio active in \(route.mode) mode")
         case "audio_retry", "audio_stop":
@@ -4503,6 +4549,7 @@ extension RelayController: @preconcurrency CBCentralManagerDelegate, @preconcurr
             return
         }
         guard isReconnecting || candidate.state != .connected else { return }
+        recordDiagnostic(.disconnected, error: error, isReconnecting: isReconnecting)
         if testing { recordConnectionTest(connectionTestStage, issue: .linkLost, error: error) }
         clearSession()
         if isReconnecting && shouldConnect {
