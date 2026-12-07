@@ -48,6 +48,16 @@ class RelayRecoveryTest {
         assertFalse(active.copy(state = "ended").matchesLegacyForeground("call", mapOf(4 to offHook)))
     }
 
+    @Test fun legacyIdleDoesNotEndAnActiveRelayWhileItsSimIsOffHook() {
+        val active = RelayService.Call("call", "1234567", 0, "active", fromReceiver = true, sim = 4)
+        assertTrue(active.contradictsLegacyIdle(4) { TelephonyManager.CALL_STATE_OFFHOOK })
+        assertFalse(active.contradictsLegacyIdle(4) { TelephonyManager.CALL_STATE_IDLE })
+        assertFalse(active.contradictsLegacyIdle(4) { TelephonyManager.CALL_STATE_RINGING })
+        assertFalse(active.contradictsLegacyIdle(4) { null })
+        assertFalse(active.contradictsLegacyIdle(5) { error("Do not poll another SIM") })
+        assertFalse(active.copy(state = "ringing").contradictsLegacyIdle(4) { error("No active relay") })
+    }
+
     @Test fun canceledDialHidesOnlyItsSnapshotWhileTelecomDisconnects() {
         val dial = RelayService.Dial("dial", "1234567", 5_000)
         val canceled = RelayService.CanceledDial(dial, "receiver")
@@ -70,6 +80,16 @@ class RelayRecoveryTest {
         assertTrue(recovery.accepts("active-call", now = 20_999L))
         assertFalse(recovery.accepts("different-call", now = 1_001L))
         assertFalse(recovery.accepts("active-call", now = 21_000L))
+    }
+
+    @Test fun theReceiversOutgoingCallIsRecoverableBeforeAndAfterTheAnswer() {
+        val dialing = RelayService.Call("outgoing", "1234567", 0, "dialing", fromReceiver = true)
+        assertTrue(dialing.isReceiverDialing)
+        assertTrue(dialing.canRecoverCallLink)
+        assertTrue(dialing.copy(state = "active").canRecoverCallLink)
+        assertFalse(dialing.copy(fromReceiver = false).canRecoverCallLink)
+        assertFalse(dialing.copy(state = "held").canRecoverCallLink)
+        assertFalse(dialing.copy(state = "ended").canRecoverCallLink)
     }
 
     @Test fun smsOnlyAcceptsRegularPhoneNumbers() {

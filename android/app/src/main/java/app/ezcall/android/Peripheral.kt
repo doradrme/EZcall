@@ -33,6 +33,10 @@ internal fun initialLinkMtu(negotiated: Int?, saved: Int?, carried: Boolean) =
 internal fun bleAudioAvailable(subscribed: Boolean, mtu: Int) =
     subscribed && Wire.AudioSeal.gattPayload(mtu) > Wire.AudioSeal.OVERHEAD
 
+// shortcut: keep discovery running on the tested A17 firmware until call-start stability is verified elsewhere.
+internal fun pauseBleDiscoveryForAudio(model: String, build: String) =
+    model != "SM-A175F" || build != "A175FXXU7DZJ7"
+
 internal fun cccdSubscription(value: ByteArray, audio: Boolean, canEnable: Boolean): Boolean? = when {
     value.contentEquals(byteArrayOf(0, 0)) -> false
     canEnable && value.contentEquals(if (audio) byteArrayOf(1, 0) else byteArrayOf(2, 0)) -> true
@@ -70,6 +74,7 @@ internal class Peripheral(
     private val appContext = context.applicationContext
     private val manager = context.getSystemService(BluetoothManager::class.java)
     private val mtuStore = context.getSharedPreferences("ble_link", Context.MODE_PRIVATE)
+    private val pauseDiscoveryForAudio = pauseBleDiscoveryForAudio(Build.MODEL, Build.VERSION.INCREMENTAL)
     private val linkMtu = mutableMapOf<BluetoothDevice, Int>()
     private val carriedLinks = mutableSetOf<BluetoothDevice>()
     private val advertiser = manager.adapter?.bluetoothLeAdvertiser
@@ -610,11 +615,13 @@ internal class Peripheral(
             }
             audioDelivery = if (active) AudioDelivery(audioPeer?.mtu) else null
             audioActive = active
-            // Match the single-receiver release's radio behavior while audio is live.
-            if (active) {
+            // Avoid toggling advertising at the call boundary on the affected A17 firmware.
+            if (active && pauseDiscoveryForAudio) {
                 stopAdvertising()
                 trace("GATT discovery paused during call audio")
-            } else if (resumeDiscovery) {
+            } else if (active) {
+                trace("GATT discovery stays active during call audio")
+            } else if (resumeDiscovery && pauseDiscoveryForAudio) {
                 advertise()
                 trace("GATT discovery resumed after call audio")
             }
@@ -757,7 +764,7 @@ internal class Peripheral(
     }
 
     private fun advertise() {
-        if (advertisement != null || !serviceAdded || audioActive) return
+        if (advertisement != null || !serviceAdded || (audioActive && pauseDiscoveryForAudio)) return
         val callback = object : AdvertiseCallback() {
             override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
                 handler.post {

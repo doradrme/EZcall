@@ -231,8 +231,14 @@ internal class RelayService : Service() {
     internal data class Call(val id: String, val address: String, val date: Long, val state: String,
                              val fromReceiver: Boolean = false, val awaitingAnswer: Boolean = false,
                              val sim: Int? = null, val direction: String? = null) {
+        val isReceiverDialing get() = fromReceiver && state == "dialing"
+        val canRecoverCallLink get() = state == "active" || isReceiverDialing
+
         fun canRetryAudio(failedId: String, relayedId: String?, handsetId: String?) =
             state == "active" && id == failedId && id == relayedId && id != handsetId
+
+        fun contradictsLegacyIdle(subscription: Int, subscriptionState: () -> Int?) =
+            state == "active" && sim == subscription && subscriptionState() == TelephonyManager.CALL_STATE_OFFHOOK
 
         fun matchesLegacyForeground(request: String, states: Map<Int, Int>): Boolean {
             val subscription = sim ?: return false
@@ -666,6 +672,13 @@ internal class RelayService : Service() {
         }.getOrDefault(emptyMap())
     }
 
+    private fun subscriptionCallState(sim: Int): Int? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        return runCatching {
+            getSystemService(TelephonyManager::class.java).createForSubscriptionId(sim).callStateForSubscription
+        }.getOrNull()
+    }
+
     private fun startVisible(connected: Boolean = false) {
         val notifications = getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(NOTIFICATION_CHANNEL, ezcallContext().getString(R.string.s_relay_channel), NotificationManager.IMPORTANCE_LOW)
@@ -854,13 +867,15 @@ internal class RelayService : Service() {
 
     private fun resetCallLink() {
         closeLanAudio()
-        val active = simulatedCall?.takeIf { it.state == "active" }
-            ?: call?.takeIf { it.id == relayedCall && (it.state == "active" || it.id == answeringCall) }
-        if (!stopped && active != null) {
-            if (recoveringCall?.id == active.id) return
+        val simulation = simulatedCall?.takeIf { it.state == "active" }
+        val tracked = call?.takeIf { it.id == relayedCall && (it.canRecoverCallLink || it.id == answeringCall) }
+        val dialing = pendingDial?.takeIf { it.id == owner.claim?.call && SystemClock.elapsedRealtime() < it.deadline }
+        val callId = simulation?.id ?: tracked?.id ?: dialing?.id
+        if (!stopped && callId != null) {
+            if (recoveringCall?.id == callId) return
             pauseAudioRoute()
-            if (active === simulatedCall) RelayState.testStage(TestCallReport.Stage.RECONNECTING)
-            val recovery = CallRecovery(active.id, SystemClock.elapsedRealtime())
+            if (simulation != null) RelayState.testStage(TestCallReport.Stage.RECONNECTING)
+            val recovery = CallRecovery(callId, SystemClock.elapsedRealtime())
             recoveringCall = recovery
             handler.postDelayed({
                 if (recoveringCall === recovery) {
@@ -1597,7 +1612,8 @@ internal class RelayService : Service() {
     private fun resumeCall(id: String, wantsAudio: Boolean) {
         val recovery = recoveringCall
         val simulation = simulatedCall?.let { it.id == id && it.state == "active" } == true
-        val relayed = relayedCall == id && call?.let { it.id == id && it.state == "active" } == true &&
+        val tracked = call?.takeIf { it.id == id && it.id == relayedCall && it.canRecoverCallLink }
+        val relayed = tracked != null &&
             Feature.CALLS.active(this) && Feature.CONTROL.active(this)
         if (recovery == null && (simulation || relayed)) return
         if (recovery?.accepts(id, SystemClock.elapsedRealtime()) != true || (!simulation && !relayed)) {
@@ -1606,7 +1622,7 @@ internal class RelayService : Service() {
         }
         val channel = transport ?: return
         val audio = wantsAudio && channel.audioReady() &&
-            (if (simulation) simulatedAudio != null else audioCall == id && audioPublished &&
+            (if (simulation) simulatedAudio != null else tracked?.state == "active" && audioCall == id && audioPublished &&
                 !audioRouteV2 && !channel.supportsAudioRouteV2())
         if (!channel.sendToAudio(PhoneData.packet("call_resumed", id).put("audio", audio))) return
         recoveringCall = null
@@ -1614,8 +1630,10 @@ internal class RelayService : Service() {
         if (audio && simulation) channel.setAudioActive(true)
         else if (audio) awaitAudioRoute(AUDIO_RECEIVER_TIMEOUT_MS)
         else if (simulation) simulatedAudio = null
-        else if (audioCall == null) startAudio(id)
-        else stopAudio(restart = true)
+        else if (tracked?.state == "active") {
+            if (audioCall == null) startAudio(id)
+            else stopAudio(restart = true)
+        }
         if (simulation) RelayState.testStage(if (audio) TestCallReport.Stage.AUDIO else TestCallReport.Stage.NO_AUDIO)
     }
 
@@ -2431,8 +2449,8 @@ internal class RelayService : Service() {
         if (simulatedCall != null && nativeCalls.busy()) stopSimulation(TestCallReport.Stage.PHONE_BUSY)
         recoveringCall?.takeIf { recovery ->
             val receiver = owner.claim?.takeIf { it.call == recovery.id }?.receiver
-            recovery.id != simulatedCall?.id && rows.none {
-                receiver != null && it.owner == receiver && it.call.id == recovery.id && it.call.state == "active"
+            recovery.id != simulatedCall?.id && recovery.id != pendingDial?.id && rows.none {
+                receiver != null && it.owner == receiver && it.call.id == recovery.id && it.call.canRecoverCallLink
             }
         }?.let { recovery ->
             recoveringCall = null
@@ -2459,7 +2477,12 @@ internal class RelayService : Service() {
         relayedCall = active?.call?.id ?: controlled.firstOrNull()?.call?.id
         if (audioCall == null && recoveringCall == null && simulatedCall == null) {
             if (active == null) {
-                owner.claim?.call?.takeUnless { it == pendingDial?.id || it == canceledNativeDial?.dial?.id }?.let(::releaseCall)
+                owner.claim?.let { claim ->
+                    if (claim.call != pendingDial?.id && claim.call != canceledNativeDial?.dial?.id &&
+                        controlled.none { it.owner == claim.receiver && it.call.id == claim.call && it.call.isReceiverDialing }) {
+                        releaseCall(claim.call)
+                    }
+                }
             } else if (!owner.owns(active.call.id, checkNotNull(active.owner))) {
                 owner.claim?.call?.let(::releaseCall)
                 acquireCall(active.call.id, checkNotNull(active.owner))
@@ -2546,32 +2569,46 @@ internal class RelayService : Service() {
                     sendCall("active", dial.address, dial.id, awaitingAnswer = monitorAnswer, sim = dial.sim ?: sim)
                     if (monitorAnswer) monitorOutgoingAnswer(dial.id)
                 } else {
-                    sendCall("active", number)
+                    sendCall("active", number, sim = sim)
                 }
                 call?.takeIf { it.id == relayedCall }?.let { startAudio(it.id) }
                 if (dial != null && audioCall != dial.id) releaseCallSetupWakeLock()
             }
             TelephonyManager.EXTRA_STATE_IDLE -> {
-                ambiguousLegacyCall = null
-                endingLegacyCall = null
-                if (call != null) Log.i("EzcallRelay", "Cellular call returned to idle")
-                stopOutgoingAnswerMonitor()
-                cancelAnonymousRing()
-                answeringCall = null
-                stopAudio()
-                if (recoveringCall?.id == relayedCall) recoveringCall = null
-                relayedCall = null
-                handsetAudioCall = null
-                routePlan = null
-                val testEnded = call?.let { RelayState.realAudioTest.end(it.id) } == true
-                call?.let {
-                    sendCall("ended", number)
-                    releaseCall(it.id)
+                val current = call
+                if (current != null && current.contradictsLegacyIdle(sim) { subscriptionCallState(sim) }) {
+                    Log.i("EzcallRelay", "Conflicting cellular IDLE while the call's SIM is off-hook")
+                    // Allow the subscription state to catch up without closing the existing relay.
+                    handler.postDelayed({
+                        if (!stopped && !usingNativeCalls && Feature.CALLS.active(this) && call?.id == current.id &&
+                            subscriptionCallState(sim) == TelephonyManager.CALL_STATE_IDLE) finishLegacyCall(number)
+                    }, LEGACY_IDLE_RECHECK_MS)
+                } else {
+                    finishLegacyCall(number)
                 }
-                call = null
-                if (testEnded) RelayState.set(RelayState.current)
             }
         }
+    }
+
+    private fun finishLegacyCall(number: String) {
+        ambiguousLegacyCall = null
+        endingLegacyCall = null
+        if (call != null) Log.i("EzcallRelay", "Cellular call returned to idle")
+        stopOutgoingAnswerMonitor()
+        cancelAnonymousRing()
+        answeringCall = null
+        stopAudio()
+        if (recoveringCall?.id == relayedCall) recoveringCall = null
+        relayedCall = null
+        handsetAudioCall = null
+        routePlan = null
+        val testEnded = call?.let { RelayState.realAudioTest.end(it.id) } == true
+        call?.let {
+            sendCall("ended", number)
+            releaseCall(it.id)
+        }
+        call = null
+        if (testEnded) RelayState.set(RelayState.current)
     }
 
     private fun cancelAnonymousRing() {
@@ -3019,6 +3056,7 @@ internal class RelayService : Service() {
         private const val SIM_UNAVAILABLE = "Choose an available SIM on the sending phone."
         private const val INITIAL_RETRY_MS = 1_000L
         private const val DIAL_TIMEOUT_MS = 15_000L
+        private const val LEGACY_IDLE_RECHECK_MS = 300L
         private const val AUDIO_SETUP_TIMEOUT_MS = 30_000L
         private const val AUDIO_RECEIVER_TIMEOUT_MS = 15_000L
         private const val AUDIO_ROUTE_TIMEOUT_MS = 8_000L
