@@ -73,18 +73,14 @@ struct InCallView: View {
                             }
                         }
                         let size = min(78, max(44, (geometry.size.width - 80) / 3))
+                        let held = relay.managedHoldState(call.id) == true
                         Grid(horizontalSpacing: 12, verticalSpacing: 20) {
                             GridRow {
                                 control("Speaker", "speaker.wave.2.fill", size, selected: speaker,
-                                        enabled: relay.callAudioActive, action: toggleSpeaker)
-                                if let managed = relay.managedCalls[call.id], relay.enhancedCalls, managed.hold == true {
-                                    let held = managed.state == .held
-                                    control(held ? "Resume call" : "Hold call", held ? "play.fill" : "pause.fill", size,
-                                            selected: held, enabled: managed.state == .active || held) {
-                                        relay.requestPhoneCallHold(call.id, held: !held)
-                                    }
-                                } else {
-                                    control("FaceTime", "video.fill", size, enabled: false) {}
+                                        enabled: relay.canChangeCallOutput, action: toggleSpeaker)
+                                control(held ? "Resume call" : "Hold call", held ? "play.fill" : "pause.fill", size,
+                                        selected: held, enabled: relay.canHoldPhoneCall(call.id)) {
+                                    relay.requestPhoneCallHold(call.id, held: !held)
                                 }
                                 control("Mute", "mic.slash.fill", size, selected: relay.muted,
                                         enabled: relay.canMutePhoneCall) { relay.togglePhoneCallMute(call.id) }

@@ -161,14 +161,23 @@ test('iPhone bug reports contain only bounded technical events and read back by 
     })).status;
     const read = query => client.request(`/v1/reports?${query}`, {headers: {Authorization: `Bearer ${token}`}});
     const drop = {code: 'ble_disconnected', at_ms: client.now, status: 6, during_call: true, system_reconnecting: true};
+    const audio = {started_at_ms: client.now - 2000, events: [
+        {code: 'route_changed', elapsed_ms: 901},
+        {code: 'downlink', elapsed_ms: 2000, transport: 'ble', packet_ms: 20, received: 90, missing: 2, missing_audio_ms: 40},
+    ], uplink: {encoded: 95, submitted: 92, expired: 3, overflow: 0, oversized: 0,
+        queue_samples: 92, queue_p95_ms: 5, queue_p95_capped: false, queue_max_ms: 8}};
     const report = {schema: 3, device: {role: 'iphone_receiver', model: 'iPhone15,2', os: '26.6',
-        app: '0.1.38', app_build: '123'}, events: [drop]};
-    const differentModel = {...report, device: {...report.device, model: 'iPhone16,1'}, events: []};
+        app: '0.1.38', app_build: '124'}, events: [drop], last_call_audio: audio};
+    const differentModel = {schema: 3, device: {...report.device, model: 'iPhone16,1', app_build: '123'}, events: []};
     const legacy = {schema: 1, profile: {device: {model: 'iPhone15,2', sdk: 36}}, journal: {}, recent_events: []};
 
     assert.equal(await send({...report, events: [{...drop, message: 'raw text'}]}), 400);
     assert.equal(await send({...report, events: [drop, {...drop, at_ms: drop.at_ms - 1}]}), 400);
     assert.equal(await send({...report, events: Array(41).fill(drop)}), 400);
+    assert.equal(await send({...report, last_call_audio: 'raw report or call recording'}), 400);
+    assert.equal(await send({...report, last_call_audio: {...audio, events: [{...audio.events[0], detail: 'phone number'}]}}), 400);
+    assert.equal(await send({...report, last_call_audio: {...audio, events: [...audio.events].reverse()}}), 400);
+    assert.equal(await send({...report, last_call_audio: {...audio, events: Array(51).fill(audio.events[0])}}), 400);
     assert.equal(await send({...report, device: {...report.device, model: 'Private device name'}}), 400);
     assert.equal(await send({...report, device: {...report.device, app_build: null}}), 400);
     for (const item of [report, differentModel, legacy]) assert.equal(await send(item), 204);

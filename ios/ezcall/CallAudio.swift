@@ -60,7 +60,7 @@ final class CallAudio: @unchecked Sendable {
     private let captureActivation = OSAllocatedUnfairLock(initialState: Optional<UUID>.none)
     private let source: AVAudioSourceNode
     private let routeChanged: @Sendable (UUID) -> Void
-    private let microphoneEvent: (@Sendable (String, ContinuousClock.Instant) -> Void)?
+    private let microphoneEvent: (@Sendable (Int?, ContinuousClock.Instant) -> Void)?
     private let send: @Sendable (Data, UUID, ContinuousClock.Instant) -> Void
     private var receiver: AudioSeal
     // Used only on the microphone tap thread.
@@ -82,7 +82,7 @@ final class CallAudio: @unchecked Sendable {
 
     init(key: Data, uplink: Bool, payloadLimit: Int, pairFrames: Bool, lanPCM: Bool, senderDtmf: Bool,
          routeChanged: @escaping @Sendable (UUID) -> Void,
-         microphoneEvent: (@Sendable (String, ContinuousClock.Instant) -> Void)? = nil,
+         microphoneEvent: (@Sendable (Int?, ContinuousClock.Instant) -> Void)? = nil,
          send: @escaping @Sendable (Data, UUID, ContinuousClock.Instant) -> Void) throws {
         guard let pcm = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Self.sampleRate,
                                       channels: 1, interleaved: false) else { throw CallAudioError.format }
@@ -271,10 +271,10 @@ final class CallAudio: @unchecked Sendable {
             if let lastMicrophoneTap {
                 let gap = lastMicrophoneTap.duration(to: now) - .seconds(samplesDuration)
                 if gap >= .milliseconds(60) {
-                    microphoneEvent("Microphone tap late by \(CallAudioReport.milliseconds(gap))ms", now)
+                    microphoneEvent(CallAudioReport.milliseconds(gap), now)
                 }
             } else {
-                microphoneEvent("Microphone tap started", now)
+                microphoneEvent(nil, now)
             }
             lastMicrophoneTap = now
         }
@@ -397,10 +397,30 @@ enum LANPCM {
 }
 
 struct CallAudioReport {
-    private let device: String
+    enum Event: String {
+        case microphoneTapStarted = "microphone_tap_started"
+        case microphoneTapLate = "microphone_tap_late"
+        case microphoneMuted = "microphone_muted"
+        case engineStarted = "engine_started"
+        case engineStartFailed = "engine_start_failed"
+        case sessionPaused = "session_paused"
+        case routeChanged = "route_changed"
+        case linkRecovering = "link_recovering"
+        case senderAudioActive = "sender_audio_active"
+        case audioSetup = "audio_setup"
+        case bluetoothWritePaused = "bluetooth_write_paused"
+        case playout = "playout"
+        case downlink = "downlink"
+        case streamClosed = "stream_closed"
+    }
+
+    enum Transport: String {
+        case ble, call, wifiPCM = "wifi_pcm"
+    }
+
     private let timestamp: Date
     private let started: ContinuousClock.Instant
-    private var events: [String] = []
+    private var events: [[String: Any]] = []
     private var bluetoothBlockedAt: ContinuousClock.Instant?
     private var queueBuckets = Array(repeating: 0, count: 201)
     private var queueCount = 0
@@ -414,15 +434,17 @@ struct CallAudioReport {
     var overflow = 0
     var oversized = 0
 
-    init(device: String, timestamp: Date = .now, started: ContinuousClock.Instant = .now) {
-        self.device = device
+    init(timestamp: Date = .now, started: ContinuousClock.Instant = .now) {
         self.timestamp = timestamp
         self.started = started
     }
 
-    mutating func add(_ detail: String, at time: ContinuousClock.Instant = .now) {
-        if events.count == 120 { events.removeFirst() }
-        events.append("+\(Self.milliseconds(started.duration(to: time))) ms  \(detail)")
+    mutating func add(_ code: Event, at time: ContinuousClock.Instant = .now, details: [String: Any] = [:]) {
+        if events.count == 50 { events.removeFirst() }
+        var entry = details
+        entry["code"] = code.rawValue
+        entry["elapsed_ms"] = max(0, Self.milliseconds(started.duration(to: time)))
+        events.append(entry)
     }
 
     mutating func bluetoothBlocked(at time: ContinuousClock.Instant) {
@@ -433,7 +455,7 @@ struct CallAudioReport {
         guard let blockedAt = bluetoothBlockedAt else { return }
         bluetoothBlockedAt = nil
         let gap = Self.milliseconds(blockedAt.duration(to: time))
-        if gap >= 60 { add("Bluetooth write paused for \(gap)ms", at: time) }
+        if gap >= 60 { add(.bluetoothWritePaused, at: time, details: ["duration_ms": gap]) }
     }
 
     mutating func recordUplinkQueue(from readyAt: ContinuousClock.Instant, to submittedAt: ContinuousClock.Instant) {
@@ -451,30 +473,35 @@ struct CallAudioReport {
         downlinkReceived += 1
     }
 
-    mutating func finishDownlink(packetMs: Int, transport: String) {
-        add("\(transport) downlink RX: packetMs=\(packetMs) received=\(downlinkReceived) missingInSpan=\(downlinkMissing) missingAudioMs=\(downlinkMissing * packetMs)")
+    mutating func finishDownlink(packetMs: Int, transport: Transport) {
+        add(.downlink, details: ["transport": transport.rawValue, "packet_ms": packetMs,
+                                "received": downlinkReceived, "missing": downlinkMissing,
+                                "missing_audio_ms": downlinkMissing * packetMs])
         downlinkReceived = 0
         downlinkMissing = 0
         lastSequence = nil
     }
 
-    private var uplinkQueue: String {
-        guard queueCount > 0 else { return "queueSamples=0" }
+    private var uplinkQueueP95: Int {
+        guard queueCount > 0 else { return 0 }
         let rank = (queueCount * 95 + 99) / 100
         var accumulated = 0
-        let bucket = queueBuckets.firstIndex {
+        return queueBuckets.firstIndex {
             accumulated += $0
             return accumulated >= rank
         } ?? queueBuckets.count - 1
-        let p95 = bucket == queueBuckets.count - 1 ? "\(bucket)+" : String(bucket)
-        return "queueSamples=\(queueCount) queueP95Ms=\(p95) queueMaxMs=\(queueMaximum)"
     }
 
-    var text: String {
-        (["ezcall iPhone Receiver audio report", device, "Audio offer at \(timestamp.ISO8601Format())"] + events +
-          ["Microphone packets: encoded=\(encoded) submitted=\(submitted) expired=\(expired) overflow=\(overflow) oversized=\(oversized)",
-           "BLE uplink TX: \(uplinkQueue)"])
-            .joined(separator: "\n")
+    var diagnostics: [String: Any] {
+        let p95 = uplinkQueueP95
+        return [
+            "started_at_ms": Int64(timestamp.timeIntervalSince1970 * 1000),
+            "events": events.sorted { ($0["elapsed_ms"] as? Int ?? 0) < ($1["elapsed_ms"] as? Int ?? 0) },
+            "uplink": ["encoded": encoded, "submitted": submitted, "expired": expired,
+                       "overflow": overflow, "oversized": oversized, "queue_samples": queueCount,
+                       "queue_p95_ms": p95, "queue_p95_capped": p95 == queueBuckets.count - 1,
+                       "queue_max_ms": queueMaximum] as [String: Any]
+        ]
     }
 
     static func milliseconds(_ duration: Duration) -> Int {
