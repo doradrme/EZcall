@@ -4,13 +4,13 @@
     "NSLocalNetworkUsageDescription": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Send call audio directly to your paired Android over Wi-Fi." } },
-        "fa": { "stringUnit": { "state": "translated", "value": "صدای تماس را مستقیم از طریق وای‌فای به گوشی اندرویدی جفت‌شده بفرستید." } },
-        "ar": { "stringUnit": { "state": "translated", "value": "أرسل صوت المكالمة مباشرةً إلى هاتف Android المقترن عبر Wi-Fi." } },
-        "es": { "stringUnit": { "state": "translated", "value": "Envía el audio de las llamadas directamente a tu Android vinculado por Wi-Fi." } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Envoyez le son des appels directement à votre appareil Android associé via le Wi-Fi." } },
-        "it": { "stringUnit": { "state": "translated", "value": "Invia l’audio delle chiamate direttamente al dispositivo Android abbinato via Wi-Fi." } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Arama sesini Wi-Fi üzerinden doğrudan eşlenen Android telefonunuza gönderin." } }
+        "en": { "stringUnit": { "state": "translated", "value": "Sync messages and carry call audio over the local Wi-Fi network with your paired Android." } },
+        "fa": { "stringUnit": { "state": "translated", "value": "پیامک‌ها را با گوشی اندرویدی جفت‌شده همگام کنید و صدای تماس را از طریق شبکهٔ محلی وای‌فای منتقل کنید." } },
+        "ar": { "stringUnit": { "state": "translated", "value": "زامن الرسائل وانقل صوت المكالمات مع هاتف Android المقترن عبر شبكة Wi-Fi المحلية." } },
+        "es": { "stringUnit": { "state": "translated", "value": "Sincroniza mensajes y transmite el audio de las llamadas con tu Android vinculado por la red Wi-Fi local." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Synchronisez les messages et transmettez le son des appels avec votre appareil Android associé sur le réseau Wi-Fi local." } },
+        "it": { "stringUnit": { "state": "translated", "value": "Sincronizza i messaggi e trasmetti l’audio delle chiamate con il dispositivo Android abbinato sulla rete Wi-Fi locale." } },
+        "tr": { "stringUnit": { "state": "translated", "value": "Eşlenen Android telefonunuzla yerel Wi-Fi ağı üzerinden mesajları eşzamanlayın ve arama sesini aktarın." } }
       }
     },
     "NSContactsUsageDescription": {

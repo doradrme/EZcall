@@ -6,16 +6,18 @@ struct SimLinePicker: View {
     @Binding var selected: Int?
 
     static func canUse(_ routes: RelayController.SimRoutes?, calls: Bool, selected: Int?) -> Bool {
-        if let id = selected ?? routes?.defaultLine(calls: calls) {
+        if let id = selected {
             return routes?.available(calls: calls).contains(where: { $0.id == id }) == true
         }
+        if calls { return routes?.canUseCallDefault != false }
+        if routes?.defaultLine(calls: false) != nil { return true }
         return (routes?.available(calls: calls).count ?? 0) < 2
     }
 
     var body: some View {
         if routes != nil || selected != nil {
             let lines = routes?.available(calls: calls) ?? []
-            let id = selected ?? routes?.defaultLine(calls: calls)
+            let id = selected
             let line = lines.first { $0.id == id }
             let label = line?.label ?? (id != nil ? ezText("SIM unavailable")
                 : Self.canUse(routes, calls: calls, selected: selected) ? ezText("Android default") : ezText("Choose SIM"))
