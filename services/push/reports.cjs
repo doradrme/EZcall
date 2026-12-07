@@ -149,6 +149,26 @@ const receiverEventFields = {
 const appleModel = value => typeof value === 'string' && /^(iPhone|iPad)\d{1,3},\d{1,3}$/.test(value);
 const softwareVersion = value => typeof value === 'string' && /^\d{1,9}(\.\d{1,9}){0,3}$/.test(value);
 const appleFirmware = value => typeof value === 'string' && /^\d{1,3}[A-Z]\d{1,6}[a-z]?$/.test(value);
+const receiverAudioEvent = choices(`microphone_tap_started microphone_tap_late microphone_muted engine_started
+    engine_start_failed session_paused route_changed link_recovering sender_audio_active audio_setup
+    bluetooth_write_paused playout downlink stream_closed`);
+const receiverAudioEventFields = {
+    code: receiverAudioEvent,
+    elapsed_ms: integer,
+    mode: route,
+    transport: choices('ble call wifi_pcm'),
+    ...fields('muted uplink wifi_pcm_offered', flag),
+    ...fields('duration_ms payload_bytes packet_ms underruns trims received missing missing_audio_ms', integer),
+};
+const receiverAudioFields = {
+    started_at_ms: integer,
+    events: value => ordered(value, 50, entry => validFields(entry, receiverAudioEventFields) &&
+        receiverAudioEvent(entry.code) && integer(entry.elapsed_ms)),
+    uplink: {
+        ...fields('encoded submitted expired overflow oversized queue_samples queue_p95_ms queue_max_ms', integer),
+        queue_p95_capped: flag,
+    },
+};
 const receiverReportFields = {
     schema: value => value === 3,
     device: {...testFields.test, model: appleModel, os: softwareVersion, app: softwareVersion,
@@ -156,6 +176,8 @@ const receiverReportFields = {
     events: value => Array.isArray(value) && value.length <= 40 && value.every((entry, index) =>
         validFields(entry, receiverEventFields) && receiverEvent(entry.code) && integer(entry.at_ms) &&
         flag(entry.during_call) && (index === 0 || entry.at_ms >= value[index - 1].at_ms)),
+    last_call_audio: value => validFields(value, receiverAudioFields) && integer(value.started_at_ms) &&
+        Array.isArray(value.events) && !!value.uplink,
 };
 
 function validFields(value, rules) {

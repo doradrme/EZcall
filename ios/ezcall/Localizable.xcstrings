@@ -12308,7 +12308,7 @@
     "Send Bug Report": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "ارسال گزارش اشکال"}}, "ar": {"stringUnit": {"state": "translated", "value": "إرسال تقرير عن مشكلة"}}, "es": {"stringUnit": {"state": "translated", "value": "Enviar informe de error"}}, "fr": {"stringUnit": {"state": "translated", "value": "Envoyer un rapport de bug"}}, "it": {"stringUnit": {"state": "translated", "value": "Invia segnalazione di errore"}}, "tr": {"stringUnit": {"state": "translated", "value": "Hata raporu gönder"}}}},
     "Bug report sent.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "گزارش اشکال ارسال شد."}}, "ar": {"stringUnit": {"state": "translated", "value": "تم إرسال تقرير المشكلة."}}, "es": {"stringUnit": {"state": "translated", "value": "Se envió el informe de error."}}, "fr": {"stringUnit": {"state": "translated", "value": "Rapport de bug envoyé."}}, "it": {"stringUnit": {"state": "translated", "value": "Segnalazione di errore inviata."}}, "tr": {"stringUnit": {"state": "translated", "value": "Hata raporu gönderildi."}}}},
     "Could not send the bug report. Please try again.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "گزارش اشکال ارسال نشد. دوباره تلاش کنید."}}, "ar": {"stringUnit": {"state": "translated", "value": "تعذر إرسال تقرير المشكلة. حاول مرة أخرى."}}, "es": {"stringUnit": {"state": "translated", "value": "No se pudo enviar el informe de error. Inténtalo de nuevo."}}, "fr": {"stringUnit": {"state": "translated", "value": "Impossible d’envoyer le rapport de bug. Réessayez."}}, "it": {"stringUnit": {"state": "translated", "value": "Impossibile inviare la segnalazione. Riprova."}}, "tr": {"stringUnit": {"state": "translated", "value": "Hata raporu gönderilemedi. Tekrar deneyin."}}}},
-    "Send your phone model, software versions, and recent Bluetooth and call connection events to EasyCall?": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "مدل گوشی، نسخه‌های نرم‌افزار و رویدادهای اخیر اتصال بلوتوث و تماس به EasyCall ارسال شوند؟"}}, "ar": {"stringUnit": {"state": "translated", "value": "هل تريد إرسال طراز هاتفك وإصدارات البرامج وأحداث اتصال البلوتوث والمكالمات الأخيرة إلى EasyCall؟"}}, "es": {"stringUnit": {"state": "translated", "value": "¿Enviar a EasyCall el modelo del teléfono, las versiones de software y los eventos recientes de conexión Bluetooth y llamadas?"}}, "fr": {"stringUnit": {"state": "translated", "value": "Envoyer à EasyCall le modèle du téléphone, les versions logicielles et les événements de connexion Bluetooth et d’appel récents ?"}}, "it": {"stringUnit": {"state": "translated", "value": "Inviare a EasyCall il modello del telefono, le versioni del software e gli eventi recenti di connessione Bluetooth e chiamate?"}}, "tr": {"stringUnit": {"state": "translated", "value": "Telefon modeli, yazılım sürümleri ve son Bluetooth ve arama bağlantısı olayları EasyCall’a gönderilsin mi?"}}}},
+    "Send your phone model, software versions, recent connection events and, when available, audio diagnostics from your last call to EasyCall?": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "مدل گوشی، نسخه‌های نرم‌افزار، رویدادهای اخیر اتصال و در صورت وجود آمار فنی صدای آخرین تماس به EasyCall ارسال شوند؟"}}, "ar": {"stringUnit": {"state": "translated", "value": "هل تريد إرسال طراز هاتفك وإصدارات البرامج وأحداث الاتصال الأخيرة وبيانات تشخيص صوت آخر مكالمة، إن توفرت، إلى EasyCall؟"}}, "es": {"stringUnit": {"state": "translated", "value": "¿Enviar a EasyCall el modelo de tu teléfono, las versiones del software, los eventos recientes de conexión y, si están disponibles, los datos de diagnóstico de audio de tu última llamada?"}}, "fr": {"stringUnit": {"state": "translated", "value": "Envoyer à EasyCall le modèle du téléphone, les versions logicielles, les événements de connexion récents et, si disponibles, les diagnostics audio de votre dernier appel ?"}}, "it": {"stringUnit": {"state": "translated", "value": "Inviare a EasyCall il modello del telefono, le versioni del software, gli eventi di connessione recenti e, se disponibili, i dati diagnostici dell’audio dell’ultima chiamata?"}}, "tr": {"stringUnit": {"state": "translated", "value": "Telefon modelin, yazılım sürümleri, son bağlantı olayları ve varsa son aramanın ses tanılama verileri EasyCall’a gönderilsin mi?"}}}},
     "Test report sent.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "گزارش آزمایش ارسال شد."}}, "ar": {"stringUnit": {"state": "translated", "value": "تم إرسال تقرير الاختبار."}}, "es": {"stringUnit": {"state": "translated", "value": "Informe de prueba enviado."}}, "fr": {"stringUnit": {"state": "translated", "value": "Rapport de test envoyé."}}, "it": {"stringUnit": {"state": "translated", "value": "Report della verifica inviato."}}, "tr": {"stringUnit": {"state": "translated", "value": "Test raporu gönderildi."}}}},
     "Could not send the test report. Please try again.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "گزارش آزمایش ارسال نشد. دوباره تلاش کنید."}}, "ar": {"stringUnit": {"state": "translated", "value": "تعذّر إرسال تقرير الاختبار. حاول مرة أخرى."}}, "es": {"stringUnit": {"state": "translated", "value": "No se pudo enviar el informe de prueba. Inténtalo de nuevo."}}, "fr": {"stringUnit": {"state": "translated", "value": "Impossible d’envoyer le rapport de test. Réessayez."}}, "it": {"stringUnit": {"state": "translated", "value": "Impossibile inviare il report della verifica. Riprova."}}, "tr": {"stringUnit": {"state": "translated", "value": "Test raporu gönderilemedi. Tekrar deneyin."}}}},
     "Test Connection": {
@@ -15505,46 +15505,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Siri ile arama"
-          }
-        }
-      }
-    },
-    "Share Last Call Audio Report": {
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "مشاركة تقرير صوت آخر مكالمة"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Compartir informe de audio de la última llamada"
-          }
-        },
-        "fa": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ارسال گزارش صدای آخرین تماس"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Partager le rapport audio du dernier appel"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Condividi il rapporto audio dell’ultima chiamata"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Son aramanın ses raporunu paylaş"
           }
         }
       }

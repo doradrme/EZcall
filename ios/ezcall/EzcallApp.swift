@@ -731,8 +731,8 @@ struct EzcallApp: App {
 
     private func phoneAndMessagePanes<Phone: View>(preview: Bool, landscape: Bool, phone: Phone) -> some View {
         GeometryReader { area in
-            let spacing: CGFloat = 10
             let sideBySide = preview && landscape
+            let spacing: CGFloat = sideBySide ? 10 : 0
             let layout = sideBySide ? AnyLayout(HStackLayout(spacing: spacing)) : AnyLayout(VStackLayout(spacing: spacing))
             let paneWidth = sideBySide ? max(0, (area.size.width - spacing) / 2) : area.size.width
             let paneHeight = preview && !sideBySide ? max(0, (area.size.height - spacing) / 2) : area.size.height
@@ -745,9 +745,7 @@ struct EzcallApp: App {
                         .transition(reduceMotion ? .opacity : .move(edge: sideBySide ? .trailing : .bottom).combined(with: .opacity))
                 }
             }
-            .background {
-                if preview { Color(uiColor: sideBySide ? .systemBackground : .secondarySystemBackground) }
-            }
+            .background { if preview { Color(uiColor: .systemBackground) } }
             .animation(previewAnimation, value: preview)
         }
     }
@@ -2602,14 +2600,9 @@ private struct RelaySettings: View {
                         }
                     }
                 } message: {
-                    Text("Send your phone model, software versions, and recent Bluetooth and call connection events to EasyCall?")
+                    Text("Send your phone model, software versions, recent connection events and, when available, audio diagnostics from your last call to EasyCall?")
                 }
                 if let bugReportStatus { Text(bugReportStatus).font(.footnote).foregroundStyle(.secondary) }
-                if let report = relay.lastCallAudioReport {
-                    ShareLink(item: report) {
-                        Label("Share Last Call Audio Report", systemImage: "square.and.arrow.up")
-                    }
-                }
                 AppReviewLink()
             }
         }
