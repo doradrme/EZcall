@@ -13,6 +13,7 @@ struct RelaySMS: Codable, Identifiable, Hashable, Sendable {
     var read: Bool? = nil
     var confirmedSend: Bool? = nil
     var alerted: Bool? = nil
+    var reactionTargetID: String? = nil
 
     var timestamp: Date { Date(timeIntervalSince1970: date / 1_000) }
 
@@ -85,6 +86,30 @@ struct RelayContact: Codable, Identifiable, Hashable, Sendable {
     var simulated: Bool? = nil
 
     var favoriteKey: String { contactKey ?? id }
+}
+
+struct ContactImportSelection {
+    private(set) var candidates: [RelayContact] = []
+    private(set) var ids: Set<String> = []
+    var selected: [RelayContact] { candidates.filter { ids.contains($0.id) } }
+    var allSelected: Bool { !candidates.isEmpty && ids.count == candidates.count }
+
+    mutating func add(_ contacts: [RelayContact], select: Bool) {
+        var existing = Set(candidates.map(\.id))
+        for contact in contacts {
+            if existing.insert(contact.id).inserted { candidates.append(contact) }
+            if select { ids.insert(contact.id) }
+        }
+    }
+
+    mutating func select(_ id: String, _ selected: Bool) {
+        guard candidates.contains(where: { $0.id == id }) else { return }
+        if selected { ids.insert(id) } else { ids.remove(id) }
+    }
+
+    mutating func toggleAll() {
+        ids = allSelected ? [] : Set(candidates.map(\.id))
+    }
 }
 
 struct DeletedCallMatch: Codable, Sendable {
@@ -209,7 +234,7 @@ struct RelayData: Codable, Sendable {
 
     @discardableResult
     mutating func receiveSMS(_ message: RelaySMS) -> Bool {
-        guard smsLocal?.deleted.contains(message.id) != true,
+        guard smsLocal?.isDeleted(message) != true,
               !messages.contains(where: { $0.id == message.id }) else { return false }
         let index = messages.firstIndex { $0.date < message.date } ?? messages.endIndex
         messages.insert(message, at: index)
@@ -225,7 +250,7 @@ struct RelayData: Codable, Sendable {
         guard let index = messages.firstIndex(where: { $0.id == id }),
               messages[index].direction == "in", messages[index].alerted != true,
               messages[index].read != true, keptMessageIDs?.contains(id) != true,
-              smsLocal?.deleted.contains(id) != true, unread(messages[index]) else { return nil }
+              smsLocal?.isDeleted(messages[index]) != true, unread(messages[index]) else { return nil }
         messages[index].alerted = true
         return messages[index]
     }
@@ -236,9 +261,9 @@ struct RelayData: Codable, Sendable {
             $0.direction == "out" && $0.id.hasPrefix("sent:") && keptMessageIDs?.contains($0.id) != true
         }
         guard !copies.isEmpty else { return false }
-        var replaced = Set<String>()
+        var replaced: [String: String] = [:]
         for copy in copies {
-            let address = smsDestination(copy.address) ?? copy.address
+            let address = smsThreadKey(copy.address)
             // shortcut: match receipts without a provider ID by time and content until Android supplies an exact ID.
             guard let index = messages.indices.filter({ index in
                 let provider = messages[index]
@@ -246,39 +271,107 @@ struct RelayData: Codable, Sendable {
                     provider.confirmedSend != true &&
                     keptMessageIDs?.contains(provider.id) != true &&
                     (-2_000...30_000).contains(provider.date - copy.date) && provider.body == copy.body &&
-                    (smsDestination(provider.address) ?? provider.address) == address
+                    smsThreadKey(provider.address) == address
             }).min(by: { abs(messages[$0].date - copy.date) < abs(messages[$1].date - copy.date) }) else { continue }
             messages[index].confirmedSend = true
+            messages[index].reactionTargetID = copy.reactionTargetID ?? messages[index].reactionTargetID
             if let read = smsLocal?.overrides.removeValue(forKey: copy.id) {
                 let id = messages[index].id
                 if smsLocal?.overrides[id] == nil { smsLocal?.overrides[id] = read }
             }
-            replaced.insert(copy.id)
+            replaced[copy.id] = messages[index].id
         }
-        messages.removeAll { replaced.contains($0.id) }
+        messages.removeAll { replaced[$0.id] != nil }
+        remapReactionTargets(replaced)
         return !replaced.isEmpty
     }
 
-    mutating func mergeSMS(_ incoming: [RelaySMS], cursor: String?, more: Bool) {
+    private mutating func remapReactionTargets(_ replacements: [String: String]) {
+        guard !replacements.isEmpty else { return }
+        for index in messages.indices {
+            if let id = messages[index].reactionTargetID, let replacement = replacements[id] {
+                messages[index].reactionTargetID = replacement
+            }
+        }
+    }
+
+    @discardableResult
+    mutating func mergeSMS(_ incoming: [RelaySMS], cursor: String?, more: Bool) -> Set<String> {
+        var superseded: [String: String] = [:]
         if !incoming.isEmpty {
             var byID: [String: RelaySMS] = [:]
             for message in messages { byID[message.id] = message }
-            for var message in incoming where smsLocal?.deleted.contains(message.id) != true &&
+            if let deletedRows = smsLocal?.deletedRows, !deletedRows.isEmpty {
+                let aliases = Dictionary(messages.compactMap { sms -> (Int64, RelaySMS)? in
+                    guard let row = sms.row, let tombstones = deletedRows[sms.id], !tombstones.contains(row),
+                          keptMessageIDs?.contains(sms.id) != true else { return nil }
+                    return (row, sms)
+                }, uniquingKeysWith: { first, _ in first })
+                for var message in incoming where smsLocal?.isDeleted(message) != true &&
+                    keptMessageIDs?.contains(message.id) != true {
+                    guard let row = message.row, let old = aliases[row], old.id != message.id,
+                          byID[old.id]?.row == row, old.date == message.date, old.address == message.address,
+                          old.body == message.body, old.direction == message.direction else { continue }
+                    byID.removeValue(forKey: old.id)
+                    superseded[old.id] = message.id
+                    message.confirmedSend = old.confirmedSend
+                    message.alerted = true
+                    message.reactionTargetID = old.reactionTargetID
+                    byID[message.id] = message
+                    if let override = smsLocal?.overrides.removeValue(forKey: old.id),
+                       smsLocal?.overrides[message.id] == nil { smsLocal?.overrides[message.id] = override }
+                    if smsLocal?.pending.remove(old.id) != nil { smsLocal?.pending.insert(message.id) }
+                }
+            }
+            for var message in incoming where smsLocal?.isDeleted(message) != true &&
                 keptMessageIDs?.contains(message.id) != true {
                 let previous = byID[message.id]
                 if message.row != nil || previous?.row == nil {
                     message.confirmedSend = previous?.confirmedSend
                     message.alerted = previous?.alerted
+                    message.reactionTargetID = previous?.reactionTargetID ?? message.reactionTargetID
                     byID[message.id] = message
                 }
             }
             messages = byID.values.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
+            remapReactionTargets(superseded)
             reconcileSentSMS()
         }
         if let cursor {
             smsCursor = cursor
             if !more { smsImportComplete = true }
         }
+        return Set(superseded.keys)
+    }
+
+    @discardableResult
+    mutating func applySenderSMSDeletions(_ ids: Set<String>, rows: [SMSTombstones.Receipt] = []) -> Set<String> {
+        let kept = keptMessageIDs ?? []
+        var exact = ids.subtracting(kept)
+        guard !exact.isEmpty else { return [] }
+        var local = smsLocal ?? SMSLocal()
+        var qualified = local.deletedRows ?? [:]
+        if !rows.isEmpty {
+            let cachedRows = Dictionary(messages.compactMap { sms in sms.row.map { (sms.id, $0) } },
+                                        uniquingKeysWith: { first, _ in first })
+            for receipt in rows where ids.contains(receipt.id) && !kept.contains(receipt.id) {
+                if receipt.legacy == receipt.id || cachedRows[receipt.id].map({ $0 != receipt.row }) == true {
+                    exact.remove(receipt.id)
+                    qualified[receipt.id, default: []].insert(receipt.row)
+                }
+                if let alias = receipt.legacy, alias != receipt.id, !kept.contains(alias) {
+                    // This digest may still identify the other SIM. Only suppress the deleted row.
+                    qualified[alias, default: []].insert(receipt.row)
+                }
+            }
+        }
+        local.deletedRows = qualified.isEmpty ? nil : qualified
+        let removed = Set(messages.filter { !kept.contains($0.id) && local.isDeleted($0) }.map(\.id)).union(exact)
+        local.delete(exact)
+        local.clearReadChanges(removed)
+        smsLocal = local
+        messages.removeAll { removed.contains($0.id) }
+        return removed
     }
 
     mutating func clearSMS() {
@@ -288,10 +381,12 @@ struct RelayData: Codable, Sendable {
         smsImportComplete = nil
         smsWorkflow = nil
         if !kept.isEmpty, var local = smsLocal {
-            let addresses = Set(messages.map(\.address))
+            let addresses = Set(messages.map { smsThreadKey($0.address) })
+            local.normalizeThreadSettings()
             local.overrides = local.overrides.filter { kept.contains($0.key) }
             local.pending = []
             local.deleted.formIntersection(kept)
+            local.deletedRows = nil
             local.muted.formIntersection(addresses)
             local.blocked.formIntersection(addresses)
             local.pinned?.formIntersection(addresses)
@@ -518,6 +613,11 @@ struct PairingRecord: Codable {
     let peripheralID: UUID
 }
 
+struct PendingSMSRequest: Codable {
+    let id: String
+    var reaction: RelaySMS? = nil
+}
+
 struct RelayLiveCalls: Codable {
     let generation: UUID
     let calls: [RelayCall]
@@ -556,11 +656,13 @@ enum LocalVault {
             _ = try Data(contentsOf: marker)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
             guard canInitialize else { throw Failure.protectedDataUnavailable }
-            try removeInboxKey()
-            try removePairing()
-            try removeArchive()
+            // A missing installation marker alone is not evidence that the container is new.
+            if try !exists(dataFile()) && !exists(archiveFile()) {
+                try removeInboxKey()
+                try removePairing()
+                try removeArchive()
+            }
             try Data().write(to: marker, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            return nil
         }
         guard let raw = try loadItem(query) else { return nil }
         let record = try JSONDecoder().decode(PairingRecord.self, from: raw)
@@ -621,18 +723,21 @@ enum LocalVault {
         try removeItem(inboxQuery)
     }
 
-    static func savePendingSMS(_ id: String, using cacheKey: Data) throws {
-        guard let data = try AES.GCM.seal(Data(id.utf8), using: SymmetricKey(data: cacheKey)).combined
+    static func savePendingSMS(_ request: PendingSMSRequest, using cacheKey: Data) throws {
+        let payload = request.reaction == nil ? Data(request.id.utf8) : try JSONEncoder().encode(request)
+        guard let data = try AES.GCM.seal(payload, using: SymmetricKey(data: cacheKey)).combined
         else { throw Failure.corrupt }
         try saveItem(data, query: smsRequestQuery)
     }
 
-    static func pendingSMS(using cacheKey: Data) -> String? {
+    static func pendingSMS(using cacheKey: Data) -> PendingSMSRequest? {
         guard let data = try? loadItem(smsRequestQuery),
               let box = try? AES.GCM.SealedBox(combined: data),
-              let plain = try? AES.GCM.open(box, using: SymmetricKey(data: cacheKey)),
-              let id = String(data: plain, encoding: .utf8), UUID(uuidString: id) != nil else { return nil }
-        return id
+              let plain = try? AES.GCM.open(box, using: SymmetricKey(data: cacheKey)) else { return nil }
+        if let request = try? JSONDecoder().decode(PendingSMSRequest.self, from: plain),
+           UUID(uuidString: request.id) != nil { return request }
+        guard let id = String(data: plain, encoding: .utf8), UUID(uuidString: id) != nil else { return nil }
+        return PendingSMSRequest(id: id)
     }
 
     static func clearPendingSMS() {
@@ -651,10 +756,14 @@ enum LocalVault {
         if let file, FileManager.default.fileExists(atPath: file.path) { try? FileManager.default.removeItem(at: file) }
     }
 
-    @MainActor static func loadData(using key: Data) throws -> RelayData {
+    @MainActor static func loadData(using key: Data?) throws -> RelayData {
         generation = nil
-        discardPreparedSyncs()
+        guard let key else {
+            guard try !exists(dataFile()) else { throw Failure.corrupt }
+            return RelayData()
+        }
         var data = try loadData(using: key, at: dataFile())
+        discardPreparedSyncs()
         generation = data.callJournalGeneration
         if generation != nil, let journal = try? load(RelayLiveCalls.self, using: key, at: callJournalFile()) {
             journal.restore(in: &data)
@@ -754,6 +863,15 @@ enum LocalVault {
     }
     private static func archiveFile() throws -> URL {
         try directory().appendingPathComponent("archive.v1")
+    }
+
+    private static func exists(_ path: URL) throws -> Bool {
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: path.path)
+            return true
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return false
+        }
     }
 
     private static func directory() throws -> URL {

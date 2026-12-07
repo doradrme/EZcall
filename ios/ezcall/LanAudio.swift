@@ -172,7 +172,7 @@ final class LanAudio {
 
     private static var now: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
 
-    private static func isLocalAddress(_ host: String) -> Bool {
+    static func isLocalAddress(_ host: String) -> Bool {
         guard (7...15).contains(host.utf8.count) else { return false }
         let parts = host.split(separator: ".", omittingEmptySubsequences: false)
         let octets = parts.compactMap { part -> UInt8? in

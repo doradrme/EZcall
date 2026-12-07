@@ -25,20 +25,12 @@ struct RelayPasscode: Codable, Identifiable {
         let expiresAt = receivedAt.addingTimeInterval(Self.lifetime)
         guard receivedAt <= now, now < expiresAt else { return nil }
 
-        let last = body.split(whereSeparator: \.isNewline).last?.trimmingCharacters(in: .whitespaces) ?? ""
-        if last.hasPrefix("@") {
-            let parts = last.split(whereSeparator: \.isWhitespace)
-            guard (2...3).contains(parts.count), parts[1].hasPrefix("#"),
-                  let host = Self.host(String(parts[0].dropFirst())),
-                  parts.count == 2 || (parts[2].hasPrefix("%") && Self.host(String(parts[2].dropFirst())) != nil)
-            else { return nil }
-            let candidate = String(parts[1].dropFirst())
-            guard candidate.range(of: "^[A-Za-z0-9]{4,10}$", options: .regularExpression) != nil,
-                  candidate.range(of: "[0-9]", options: .regularExpression) != nil else { return nil }
-            code = candidate
+        if let line = Self.originLine(in: body) {
+            guard let bound = Self.originBound(line) else { return nil }
             // Embedded sign-in requires verifying both origins. Leave these codes in Copy Code.
-            guard parts.count == 2 else { return nil }
-            domain = host
+            guard !bound.embedded else { return nil }
+            code = bound.code
+            domain = bound.domain
         } else {
             guard let plainCode else { return nil }
             code = plainCode
@@ -48,6 +40,24 @@ struct RelayPasscode: Codable, Identifiable {
         self.sender = sender
         self.senderAddress = senderAddress
         self.expiresAt = expiresAt
+    }
+
+    static func originLine(in body: String) -> String? {
+        let last = body.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: \.isNewline).last?.trimmingCharacters(in: .whitespaces) ?? ""
+        return last.hasPrefix("@") ? last : nil
+    }
+
+    static func originBound(_ line: String) -> (code: String, domain: String, embedded: Bool)? {
+        let parts = line.split(whereSeparator: \.isWhitespace)
+        guard (2...3).contains(parts.count), parts[0].hasPrefix("@"), parts[1].hasPrefix("#"),
+              let domain = host(String(parts[0].dropFirst())),
+              parts.count == 2 || (parts[2].hasPrefix("%") && host(String(parts[2].dropFirst())) != nil)
+        else { return nil }
+        let code = String(parts[1].dropFirst())
+        guard code.range(of: "^[A-Za-z0-9]{4,10}$", options: .regularExpression) != nil,
+              code.range(of: "[0-9]", options: .regularExpression) != nil else { return nil }
+        return (code, domain, parts.count == 3)
     }
 
     private static func host(_ value: String) -> String? {
@@ -89,5 +99,12 @@ enum RelayPasscodeStore {
         } else {
             try JSONEncoder().encode(entries).write(to: file, options: [.atomic, .completeFileProtection])
         }
+    }
+
+    static func remove(ids: Set<String>) throws {
+        guard !ids.isEmpty else { return }
+        let entries = current()
+        let kept = entries.filter { !ids.contains($0.id) }
+        if kept.count != entries.count { try write(kept) }
     }
 }

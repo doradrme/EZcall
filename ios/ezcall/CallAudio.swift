@@ -222,10 +222,10 @@ final class CallAudio: @unchecked Sendable {
             }
         } else if pairFrames {
             guard let (first, second) = AudioSeal.splitPair(payload) else { return nil }
-            decode(first)
-            decode(second)
+            let firstDecoded = decode(first)
+            guard decode(second) || firstDecoded else { return nil }
         } else {
-            decode(payload)
+            guard decode(payload) else { return nil }
         }
         return packet.dropFirst().prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
     }
@@ -234,7 +234,7 @@ final class CallAudio: @unchecked Sendable {
         playback.withLockUnchecked { ($0.underruns, $0.trims) }
     }
 
-    private func decode(_ payload: Data) {
+    private func decode(_ payload: Data) -> Bool {
         let input = AVAudioCompressedBuffer(format: opus, packetCapacity: 1, maximumPacketSize: payload.count)
         payload.withUnsafeBytes { bytes in
             guard let base = bytes.baseAddress else { return }
@@ -245,14 +245,15 @@ final class CallAudio: @unchecked Sendable {
         input.packetDescriptions?.pointee = AudioStreamPacketDescription(
             mStartOffset: 0, mVariableFramesInPacket: 0, mDataByteSize: UInt32(payload.count))
         guard let output = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: AVAudioFrameCount(Self.frameLength * 6))
-        else { return }
+        else { return false }
         guard Self.convert(decoder, input, into: output), output.frameLength > 0,
-              let channel = output.floatChannelData?[0] else { return }
+              let channel = output.floatChannelData?[0] else { return false }
         let frames = UnsafeBufferPointer(start: channel, count: Int(output.frameLength))
         playback.withLockUnchecked { buffer in
             buffer.setLowLatency(false)
             buffer.push(frames)
         }
+        return true
     }
 
     private func capture(_ buffer: AVAudioPCMBuffer, time: AVAudioTime, activation: UUID) {

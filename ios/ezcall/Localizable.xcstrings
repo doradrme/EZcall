@@ -1,6 +1,35 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Select All": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "تحديد الكل"}}, "es": {"stringUnit": {"state": "translated", "value": "Seleccionar todo"}}, "fa": {"stringUnit": {"state": "translated", "value": "انتخاب همه"}}, "fr": {"stringUnit": {"state": "translated", "value": "Tout sélectionner"}}, "it": {"stringUnit": {"state": "translated", "value": "Seleziona tutto"}}, "tr": {"stringUnit": {"state": "translated", "value": "Tümünü seç"}}}},
+    "Deselect All": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "إلغاء تحديد الكل"}}, "es": {"stringUnit": {"state": "translated", "value": "Deseleccionar todo"}}, "fa": {"stringUnit": {"state": "translated", "value": "لغو انتخاب همه"}}, "fr": {"stringUnit": {"state": "translated", "value": "Tout désélectionner"}}, "it": {"stringUnit": {"state": "translated", "value": "Deseleziona tutto"}}, "tr": {"stringUnit": {"state": "translated", "value": "Tüm seçimi kaldır"}}}},
+    "No Contacts to Import": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "لا توجد جهات اتصال للاستيراد"}}, "es": {"stringUnit": {"state": "translated", "value": "No hay contactos para importar"}}, "fa": {"stringUnit": {"state": "translated", "value": "مخاطبی برای وارد کردن نیست"}}, "fr": {"stringUnit": {"state": "translated", "value": "Aucun contact à importer"}}, "it": {"stringUnit": {"state": "translated", "value": "Nessun contatto da importare"}}, "tr": {"stringUnit": {"state": "translated", "value": "İçe aktarılacak kişi yok"}}}},
+    "Choose Contacts Manually": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "اختيار جهات الاتصال يدويًا"}}, "es": {"stringUnit": {"state": "translated", "value": "Elegir contactos manualmente"}}, "fa": {"stringUnit": {"state": "translated", "value": "انتخاب دستی مخاطبان"}}, "fr": {"stringUnit": {"state": "translated", "value": "Choisir les contacts manuellement"}}, "it": {"stringUnit": {"state": "translated", "value": "Scegli contatti manualmente"}}, "tr": {"stringUnit": {"state": "translated", "value": "Kişileri elle seç"}}}},
+    "EasyCall keeps the selected contacts on this device.": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "يحتفظ EasyCall بجهات الاتصال المحددة على هذا الجهاز."}}, "es": {"stringUnit": {"state": "translated", "value": "EasyCall guarda los contactos seleccionados en este dispositivo."}}, "fa": {"stringUnit": {"state": "translated", "value": "ایزی‌کال مخاطبان انتخاب‌شده را در همین دستگاه نگه می‌دارد."}}, "fr": {"stringUnit": {"state": "translated", "value": "EasyCall conserve les contacts sélectionnés sur cet appareil."}}, "it": {"stringUnit": {"state": "translated", "value": "EasyCall conserva i contatti selezionati su questo dispositivo."}}, "tr": {"stringUnit": {"state": "translated", "value": "EasyCall seçilen kişileri bu cihazda saklar."}}}},
+    "Always Ask for SIM": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "السؤال دائمًا عن الشريحة"}}, "es": {"stringUnit": {"state": "translated", "value": "Preguntar siempre por la SIM"}}, "fa": {"stringUnit": {"state": "translated", "value": "همیشه برای سیم‌کارت بپرس"}}, "fr": {"stringUnit": {"state": "translated", "value": "Toujours demander la SIM"}}, "it": {"stringUnit": {"state": "translated", "value": "Chiedi sempre quale SIM usare"}}, "tr": {"stringUnit": {"state": "translated", "value": "Her zaman SIM’i sor"}}}},
+    "Choose a SIM for each call when more than one line can place calls.": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "اختر شريحة لكل مكالمة عند توفر أكثر من خط للاتصال."}}, "es": {"stringUnit": {"state": "translated", "value": "Elige una SIM para cada llamada cuando haya más de una línea disponible."}}, "fa": {"stringUnit": {"state": "translated", "value": "وقتی بیش از یک خط برای تماس در دسترس است، برای هر تماس سیم‌کارت را انتخاب کنید."}}, "fr": {"stringUnit": {"state": "translated", "value": "Choisissez une SIM pour chaque appel lorsque plusieurs lignes peuvent appeler."}}, "it": {"stringUnit": {"state": "translated", "value": "Scegli una SIM per ogni chiamata quando è disponibile più di una linea."}}, "tr": {"stringUnit": {"state": "translated", "value": "Arama yapabilen birden fazla hat olduğunda her arama için SIM seçin."}}}},
+    "Choose the SIM in EasyCall to continue.": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "اختر الشريحة في EasyCall للمتابعة."}}, "es": {"stringUnit": {"state": "translated", "value": "Elige la SIM en EasyCall para continuar."}}, "fa": {"stringUnit": {"state": "translated", "value": "برای ادامه، سیم‌کارت را در ایزی‌کال انتخاب کنید."}}, "fr": {"stringUnit": {"state": "translated", "value": "Choisissez la SIM dans EasyCall pour continuer."}}, "it": {"stringUnit": {"state": "translated", "value": "Scegli la SIM in EasyCall per continuare."}}, "tr": {"stringUnit": {"state": "translated", "value": "Devam etmek için EasyCall’da SIM’i seçin."}}}},
+    "Open EasyCall to choose the SIM for this call.": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "افتح EasyCall لاختيار شريحة هذه المكالمة."}}, "es": {"stringUnit": {"state": "translated", "value": "Abre EasyCall para elegir la SIM de esta llamada."}}, "fa": {"stringUnit": {"state": "translated", "value": "برای انتخاب سیم‌کارت این تماس، ایزی‌کال را باز کنید."}}, "fr": {"stringUnit": {"state": "translated", "value": "Ouvrez EasyCall pour choisir la SIM de cet appel."}}, "it": {"stringUnit": {"state": "translated", "value": "Apri EasyCall per scegliere la SIM per questa chiamata."}}, "tr": {"stringUnit": {"state": "translated", "value": "Bu aramanın SIM’ini seçmek için EasyCall’u açın."}}}},
+    "End this call on Android.": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "أنه هذه المكالمة على Android."}}, "es": {"stringUnit": {"state": "translated", "value": "Finaliza esta llamada en Android."}}, "fa": {"stringUnit": {"state": "translated", "value": "این تماس را در اندروید پایان دهید."}}, "fr": {"stringUnit": {"state": "translated", "value": "Terminez cet appel sur Android."}}, "it": {"stringUnit": {"state": "translated", "value": "Termina la chiamata su Android."}}, "tr": {"stringUnit": {"state": "translated", "value": "Bu aramayı Android’de sonlandırın."}}}},
+    "I heard my voice": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "سمعت صوتي"}}, "es": {"stringUnit": {"state": "translated", "value": "Oí mi voz"}}, "fa": {"stringUnit": {"state": "translated", "value": "صدای خودم را شنیدم"}}, "fr": {"stringUnit": {"state": "translated", "value": "J’ai entendu ma voix"}}, "it": {"stringUnit": {"state": "translated", "value": "Ho sentito la mia voce"}}, "tr": {"stringUnit": {"state": "translated", "value": "Kendi sesimi duydum"}}}},
+    "Echo confirmed": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "تم تأكيد الصدى"}}, "es": {"stringUnit": {"state": "translated", "value": "Eco confirmado"}}, "fa": {"stringUnit": {"state": "translated", "value": "بازگشت صدا تأیید شد"}}, "fr": {"stringUnit": {"state": "translated", "value": "Écho confirmé"}}, "it": {"stringUnit": {"state": "translated", "value": "Eco confermato"}}, "tr": {"stringUnit": {"state": "translated", "value": "Ses dönüşü doğrulandı"}}}},
+    "Schedule SMS": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "جدولة رسالة نصية"}}, "es": {"stringUnit": {"state": "translated", "value": "Programar SMS"}}, "fa": {"stringUnit": {"state": "translated", "value": "زمان‌بندی پیامک"}}, "fr": {"stringUnit": {"state": "translated", "value": "Programmer le SMS"}}, "it": {"stringUnit": {"state": "translated", "value": "Programma SMS"}}, "tr": {"stringUnit": {"state": "translated", "value": "SMS’i zamanla"}}}},
+    "Scheduled SMS": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "الرسائل النصية المجدولة"}}, "es": {"stringUnit": {"state": "translated", "value": "SMS programados"}}, "fa": {"stringUnit": {"state": "translated", "value": "پیامک‌های زمان‌بندی‌شده"}}, "fr": {"stringUnit": {"state": "translated", "value": "SMS programmés"}}, "it": {"stringUnit": {"state": "translated", "value": "SMS programmati"}}, "tr": {"stringUnit": {"state": "translated", "value": "Zamanlanmış SMS’ler"}}}},
+    "No Scheduled SMS": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "لا توجد رسائل نصية مجدولة"}}, "es": {"stringUnit": {"state": "translated", "value": "No hay SMS programados"}}, "fa": {"stringUnit": {"state": "translated", "value": "پیامک زمان‌بندی‌شده‌ای نیست"}}, "fr": {"stringUnit": {"state": "translated", "value": "Aucun SMS programmé"}}, "it": {"stringUnit": {"state": "translated", "value": "Nessun SMS programmato"}}, "tr": {"stringUnit": {"state": "translated", "value": "Zamanlanmış SMS yok"}}}},
+    "Send at": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "الإرسال عند"}}, "es": {"stringUnit": {"state": "translated", "value": "Enviar a las"}}, "fa": {"stringUnit": {"state": "translated", "value": "زمان ارسال"}}, "fr": {"stringUnit": {"state": "translated", "value": "Envoyer à"}}, "it": {"stringUnit": {"state": "translated", "value": "Invia alle"}}, "tr": {"stringUnit": {"state": "translated", "value": "Gönderim zamanı"}}}},
+    "Cancel Scheduled SMS?": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "هل تريد إلغاء الرسالة النصية المجدولة؟"}}, "es": {"stringUnit": {"state": "translated", "value": "¿Cancelar el SMS programado?"}}, "fa": {"stringUnit": {"state": "translated", "value": "پیامک زمان‌بندی‌شده لغو شود؟"}}, "fr": {"stringUnit": {"state": "translated", "value": "Annuler le SMS programmé ?"}}, "it": {"stringUnit": {"state": "translated", "value": "Annullare l’SMS programmato?"}}, "tr": {"stringUnit": {"state": "translated", "value": "Zamanlanmış SMS iptal edilsin mi?"}}}},
+    "Cancel SMS": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "إلغاء الرسالة النصية"}}, "es": {"stringUnit": {"state": "translated", "value": "Cancelar SMS"}}, "fa": {"stringUnit": {"state": "translated", "value": "لغو پیامک"}}, "fr": {"stringUnit": {"state": "translated", "value": "Annuler le SMS"}}, "it": {"stringUnit": {"state": "translated", "value": "Annulla SMS"}}, "tr": {"stringUnit": {"state": "translated", "value": "SMS’i iptal et"}}}},
+    "Keep SMS": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "الاحتفاظ بالرسالة النصية"}}, "es": {"stringUnit": {"state": "translated", "value": "Conservar SMS"}}, "fa": {"stringUnit": {"state": "translated", "value": "نگه‌داشتن پیامک"}}, "fr": {"stringUnit": {"state": "translated", "value": "Conserver le SMS"}}, "it": {"stringUnit": {"state": "translated", "value": "Mantieni SMS"}}, "tr": {"stringUnit": {"state": "translated", "value": "SMS’i koru"}}}},
+    "Connect to Android and allow Send SMS to view scheduled messages.": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "اتصل بهاتف Android واسمح بإرسال الرسائل النصية لعرض الرسائل المجدولة."}}, "es": {"stringUnit": {"state": "translated", "value": "Conéctate a Android y activa el envío de SMS para ver los mensajes programados."}}, "fa": {"stringUnit": {"state": "translated", "value": "برای دیدن پیامک‌های زمان‌بندی‌شده، به اندروید وصل شوید و ارسال پیامک را مجاز کنید."}}, "fr": {"stringUnit": {"state": "translated", "value": "Connectez-vous à Android et autorisez l’envoi de SMS pour afficher les messages programmés."}}, "it": {"stringUnit": {"state": "translated", "value": "Connettiti ad Android e autorizza l’invio di SMS per vedere i messaggi programmati."}}, "tr": {"stringUnit": {"state": "translated", "value": "Zamanlanmış mesajları görmek için Android’e bağlanın ve SMS göndermeye izin verin."}}}},
+    "Android didn’t confirm the schedule. Refresh Scheduled SMS before retrying.": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "لم يؤكد Android الجدولة. حدّث قائمة الرسائل النصية المجدولة قبل المحاولة مرة أخرى."}}, "es": {"stringUnit": {"state": "translated", "value": "Android no confirmó la programación. Actualiza los SMS programados antes de volver a intentarlo."}}, "fa": {"stringUnit": {"state": "translated", "value": "اندروید زمان‌بندی را تأیید نکرد. پیش از تلاش دوباره، فهرست پیامک‌های زمان‌بندی‌شده را تازه کنید."}}, "fr": {"stringUnit": {"state": "translated", "value": "Android n’a pas confirmé la programmation. Actualisez les SMS programmés avant de réessayer."}}, "it": {"stringUnit": {"state": "translated", "value": "Android non ha confermato la programmazione. Aggiorna gli SMS programmati prima di riprovare."}}, "tr": {"stringUnit": {"state": "translated", "value": "Android zamanlamayı doğrulamadı. Tekrar denemeden önce Zamanlanmış SMS’leri yenileyin."}}}},
+    "Couldn’t change scheduled SMS on Android.": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "تعذّر تعديل الرسالة النصية المجدولة على Android."}}, "es": {"stringUnit": {"state": "translated", "value": "No se pudo modificar el SMS programado en Android."}}, "fa": {"stringUnit": {"state": "translated", "value": "تغییر پیامک زمان‌بندی‌شده در اندروید انجام نشد."}}, "fr": {"stringUnit": {"state": "translated", "value": "Impossible de modifier le SMS programmé sur Android."}}, "it": {"stringUnit": {"state": "translated", "value": "Impossibile modificare l’SMS programmato su Android."}}, "tr": {"stringUnit": {"state": "translated", "value": "Android’de zamanlanmış SMS değiştirilemedi."}}}},
+    "Choose a future time and check the connection to Android.": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "اختر وقتًا لاحقًا وتحقق من الاتصال بهاتف Android."}}, "es": {"stringUnit": {"state": "translated", "value": "Elige una hora futura y comprueba la conexión con Android."}}, "fa": {"stringUnit": {"state": "translated", "value": "زمانی در آینده انتخاب کنید و اتصال به اندروید را بررسی کنید."}}, "fr": {"stringUnit": {"state": "translated", "value": "Choisissez une heure à venir et vérifiez la connexion à Android."}}, "it": {"stringUnit": {"state": "translated", "value": "Scegli un orario futuro e controlla la connessione con Android."}}, "tr": {"stringUnit": {"state": "translated", "value": "Gelecekte bir saat seçin ve Android bağlantısını kontrol edin."}}}},
+    "SMS scheduled on Android.": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "تمت جدولة الرسالة النصية على Android."}}, "es": {"stringUnit": {"state": "translated", "value": "SMS programado en Android."}}, "fa": {"stringUnit": {"state": "translated", "value": "پیامک در اندروید زمان‌بندی شد."}}, "fr": {"stringUnit": {"state": "translated", "value": "SMS programmé sur Android."}}, "it": {"stringUnit": {"state": "translated", "value": "SMS programmato su Android."}}, "tr": {"stringUnit": {"state": "translated", "value": "SMS Android’de zamanlandı."}}}},
+    "Scheduled": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "مجدولة"}}, "es": {"stringUnit": {"state": "translated", "value": "Programado"}}, "fa": {"stringUnit": {"state": "translated", "value": "زمان‌بندی‌شده"}}, "fr": {"stringUnit": {"state": "translated", "value": "Programmé"}}, "it": {"stringUnit": {"state": "translated", "value": "Programmato"}}, "tr": {"stringUnit": {"state": "translated", "value": "Zamanlandı"}}}},
+    "Canceled": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "ملغاة"}}, "es": {"stringUnit": {"state": "translated", "value": "Cancelado"}}, "fa": {"stringUnit": {"state": "translated", "value": "لغوشده"}}, "fr": {"stringUnit": {"state": "translated", "value": "Annulé"}}, "it": {"stringUnit": {"state": "translated", "value": "Annullato"}}, "tr": {"stringUnit": {"state": "translated", "value": "İptal edildi"}}}},
+    "Failed": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "فشل"}}, "es": {"stringUnit": {"state": "translated", "value": "Fallido"}}, "fa": {"stringUnit": {"state": "translated", "value": "ناموفق"}}, "fr": {"stringUnit": {"state": "translated", "value": "Échec"}}, "it": {"stringUnit": {"state": "translated", "value": "Non riuscito"}}, "tr": {"stringUnit": {"state": "translated", "value": "Başarısız"}}}},
+    "Unconfirmed": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "غير مؤكدة"}}, "es": {"stringUnit": {"state": "translated", "value": "Sin confirmar"}}, "fa": {"stringUnit": {"state": "translated", "value": "تأییدنشده"}}, "fr": {"stringUnit": {"state": "translated", "value": "Non confirmé"}}, "it": {"stringUnit": {"state": "translated", "value": "Non confermato"}}, "tr": {"stringUnit": {"state": "translated", "value": "Doğrulanmadı"}}}},
+    "Refresh": {"localizations": {"ar": {"stringUnit": {"state": "translated", "value": "تحديث"}}, "es": {"stringUnit": {"state": "translated", "value": "Actualizar"}}, "fa": {"stringUnit": {"state": "translated", "value": "تازه‌سازی"}}, "fr": {"stringUnit": {"state": "translated", "value": "Actualiser"}}, "it": {"stringUnit": {"state": "translated", "value": "Aggiorna"}}, "tr": {"stringUnit": {"state": "translated", "value": "Yenile"}}}},
     "Version": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "نسخه"}}, "ar": {"stringUnit": {"state": "translated", "value": "الإصدار"}}, "es": {"stringUnit": {"state": "translated", "value": "Versión"}}, "fr": {"stringUnit": {"state": "translated", "value": "Version"}}, "it": {"stringUnit": {"state": "translated", "value": "Versione"}}, "tr": {"stringUnit": {"state": "translated", "value": "Sürüm"}}}},
     "Decline with SMS": {
       "extractionState": "manual",
@@ -97,6 +126,129 @@
           "stringUnit": {
             "state": "translated",
             "value": "اندروید حذف همهٔ پیامک‌ها را تأیید نکرد. پیامک‌های باقی‌مانده همچنان نمایش داده می‌شوند."
+          }
+        }
+      }
+    },
+    "Calls & Messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تماس‌ها و پیام‌ها"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "المكالمات والرسائل"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Llamadas y mensajes"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Appels et messages"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aramalar ve mesajlar"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chiamate e messaggi"
+          }
+        }
+      }
+    },
+    "Preview Messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "پیش‌نمایش پیام‌ها"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "معاينة الرسائل"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vista previa de mensajes"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aperçu des messages"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mesajları önizle"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anteprima messaggi"
+          }
+        }
+      }
+    },
+    "Close Message Preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بستن پیش‌نمایش پیام‌ها"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إغلاق معاينة الرسائل"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cerrar la vista previa de mensajes"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fermer l’aperçu des messages"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mesaj önizlemesini kapat"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chiudi anteprima messaggi"
           }
         }
       }
@@ -871,7 +1023,32 @@
     },
     "Copy Code": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "کپی کد" } }
+        "ar": { "stringUnit": { "state": "translated", "value": "نسخ الرمز" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Copiar código" } },
+        "fa": { "stringUnit": { "state": "translated", "value": "کپی کد" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Copier le code" } },
+        "it": { "stringUnit": { "state": "translated", "value": "Copia codice" } },
+        "tr": { "stringUnit": { "state": "translated", "value": "Kodu kopyala" } }
+      }
+    },
+    "Code Copied": {
+      "localizations": {
+        "ar": { "stringUnit": { "state": "translated", "value": "تم نسخ الرمز" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Código copiado" } },
+        "fa": { "stringUnit": { "state": "translated", "value": "کد کپی شد" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Code copié" } },
+        "it": { "stringUnit": { "state": "translated", "value": "Codice copiato" } },
+        "tr": { "stringUnit": { "state": "translated", "value": "Kod kopyalandı" } }
+      }
+    },
+    "This code is no longer available.": {
+      "localizations": {
+        "ar": { "stringUnit": { "state": "translated", "value": "لم يعد هذا الرمز متاحًا." } },
+        "es": { "stringUnit": { "state": "translated", "value": "Este código ya no está disponible." } },
+        "fa": { "stringUnit": { "state": "translated", "value": "این کد دیگر در دسترس نیست." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Ce code n’est plus disponible." } },
+        "it": { "stringUnit": { "state": "translated", "value": "Questo codice non è più disponibile." } },
+        "tr": { "stringUnit": { "state": "translated", "value": "Bu kod artık kullanılamıyor." } }
       }
     },
     "Forward": {
@@ -935,8 +1112,8 @@
     "Favorite": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "علاقه‌مندی" } } } },
     "Phone Number": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "شمارهٔ تلفن" } } } },
     "Phone Numbers": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "شماره‌های تلفن" } } } },
-    "Stop": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "توقف" } } } },
-    "Import": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "وارد کردن" } } } },
+    "Stop": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "توقف"}}, "ar": {"stringUnit": {"state": "translated", "value": "إيقاف"}}, "es": {"stringUnit": {"state": "translated", "value": "Detener"}}, "fr": {"stringUnit": {"state": "translated", "value": "Arrêter"}}, "it": {"stringUnit": {"state": "translated", "value": "Interrompi"}}, "tr": {"stringUnit": {"state": "translated", "value": "Durdur"}}}},
+    "Import": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "وارد کردن"}}, "ar": {"stringUnit": {"state": "translated", "value": "استيراد"}}, "es": {"stringUnit": {"state": "translated", "value": "Importar"}}, "fr": {"stringUnit": {"state": "translated", "value": "Importer"}}, "it": {"stringUnit": {"state": "translated", "value": "Importa"}}, "tr": {"stringUnit": {"state": "translated", "value": "İçe aktar"}}}},
     "Add to Favorites": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "افزودن به علاقه‌مندی‌ها" } } } },
     "Remove from Favorites": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "حذف از علاقه‌مندی‌ها" } } } },
     "Search Contacts": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "جست‌وجوی مخاطبان" } } } },
@@ -945,8 +1122,8 @@
     "Add Phone Number": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "افزودن شمارهٔ تلفن" } } } },
     "Add Contact on Sender": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "افزودن مخاطب در فرستنده" } } } },
     "Edit Contact on Sender": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "ویرایش مخاطب در فرستنده" } } } },
-    "Import from iPhone": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "وارد کردن از آیفون" } } } },
-    "Import Contacts to Sender": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "وارد کردن مخاطبان به فرستنده" } } } },
+    "Import from iPhone": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "وارد کردن از آیفون"}}, "ar": {"stringUnit": {"state": "translated", "value": "استيراد من iPhone"}}, "es": {"stringUnit": {"state": "translated", "value": "Importar desde el iPhone"}}, "fr": {"stringUnit": {"state": "translated", "value": "Importer depuis l’iPhone"}}, "it": {"stringUnit": {"state": "translated", "value": "Importa da iPhone"}}, "tr": {"stringUnit": {"state": "translated", "value": "iPhone’dan içe aktar"}}}},
+    "Import Contacts to Sender": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "وارد کردن مخاطبان به فرستنده"}}, "ar": {"stringUnit": {"state": "translated", "value": "استيراد جهات الاتصال إلى الهاتف المرسِل"}}, "es": {"stringUnit": {"state": "translated", "value": "Importar contactos al emisor"}}, "fr": {"stringUnit": {"state": "translated", "value": "Importer les contacts vers l’émetteur"}}, "it": {"stringUnit": {"state": "translated", "value": "Importa contatti sul mittente"}}, "tr": {"stringUnit": {"state": "translated", "value": "Kişileri gönderici telefona aktar"}}}},
     "No Matching Contacts": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "مخاطبی پیدا نشد" } } } },
     "Change the search or turn off Favorites Only.": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "عبارت جست‌وجو را تغییر دهید یا فیلتر علاقه‌مندی‌ها را خاموش کنید." } } } },
     "Contact Unavailable": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "مخاطب در دسترس نیست" } } } },
@@ -958,9 +1135,9 @@
     "Edit this linked or read-only contact on Sender.": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "این مخاطب پیوندخورده یا فقط‌خواندنی را در فرستنده ویرایش کنید." } } } },
     "Sender didn’t confirm the change. Sync before retrying.": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "فرستنده تغییر را تأیید نکرد. پیش از تلاش دوباره همگام‌سازی کنید." } } } },
     "Couldn’t save the contact change. Try again.": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "تغییر مخاطب ذخیره نشد. دوباره تلاش کنید." } } } },
-    "Saved on Sender: %lld": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "ذخیره‌شده در فرستنده: %lld" } } } },
-    "Duplicates skipped: %lld": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "تکراری‌ها رد شدند: %lld" } } } },
-    "EasyCall sends the names and phone numbers you selected to the linked Sender.": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "ایزی‌کال نام‌ها و شماره‌های انتخاب‌شده را به فرستندهٔ جفت‌شده می‌فرستد." } } } },
+    "Saved on Sender: %lld": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "ذخیره‌شده در فرستنده: %lld"}}, "ar": {"stringUnit": {"state": "translated", "value": "تم الحفظ على الهاتف المرسِل: %lld"}}, "es": {"stringUnit": {"state": "translated", "value": "Guardados en el emisor: %lld"}}, "fr": {"stringUnit": {"state": "translated", "value": "Enregistrés sur l’émetteur : %lld"}}, "it": {"stringUnit": {"state": "translated", "value": "Salvati sul mittente: %lld"}}, "tr": {"stringUnit": {"state": "translated", "value": "Göndericide kaydedilen: %lld"}}}},
+    "Duplicates skipped: %lld": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "تکراری‌ها رد شدند: %lld"}}, "ar": {"stringUnit": {"state": "translated", "value": "تم تخطي المكررات: %lld"}}, "es": {"stringUnit": {"state": "translated", "value": "Duplicados omitidos: %lld"}}, "fr": {"stringUnit": {"state": "translated", "value": "Doublons ignorés : %lld"}}, "it": {"stringUnit": {"state": "translated", "value": "Duplicati ignorati: %lld"}}, "tr": {"stringUnit": {"state": "translated", "value": "Atlanan yinelenen kayıt: %lld"}}}},
+    "EasyCall sends the names and phone numbers you selected to the linked Sender.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "ایزی‌کال نام‌ها و شماره‌های انتخاب‌شده را به فرستندهٔ جفت‌شده می‌فرستد."}}, "ar": {"stringUnit": {"state": "translated", "value": "يرسل EasyCall الأسماء وأرقام الهاتف المحددة إلى الهاتف المرسِل المرتبط."}}, "es": {"stringUnit": {"state": "translated", "value": "EasyCall envía los nombres y números seleccionados al teléfono emisor vinculado."}}, "fr": {"stringUnit": {"state": "translated", "value": "EasyCall envoie les noms et numéros sélectionnés au téléphone émetteur lié."}}, "it": {"stringUnit": {"state": "translated", "value": "EasyCall invia i nomi e i numeri selezionati al telefono mittente associato."}}, "tr": {"stringUnit": {"state": "translated", "value": "EasyCall seçilen ad ve telefon numaralarını bağlı gönderici telefona gönderir."}}}},
     "Copy to iPhone Contacts": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "کپی در مخاطبان آیفون" } } } },
     "Updating EasyCall copies…": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "در حال به‌روزرسانی کپی‌های EasyCall…" } } } },
     "EasyCall copies: %lld": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "کپی‌های EasyCall‏: %lld" } } } },
@@ -6493,43 +6670,43 @@
         }
       }
     },
-    "Couldn’t read the saved inbox. Sync to refresh it.": {
+    "Couldn’t open the saved inbox. Your data was kept.": {
       "extractionState": "manual",
       "localizations": {
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "خواندن پیام‌های ذخیره‌شده ممکن نشد. برای به‌روزرسانی، همگام‌سازی کنید."
+            "value": "صندوق پیام‌های ذخیره‌شده باز نشد. داده‌های شما حفظ شد."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تعذّرت قراءة الرسائل المحفوظة. زامن الرسائل لتحديثها."
+            "value": "تعذّر فتح صندوق الرسائل المحفوظة. تم الاحتفاظ ببياناتك."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No se pudieron leer los mensajes guardados. Sincronízalos para actualizarlos."
+            "value": "No se pudo abrir la bandeja guardada. Tus datos se conservaron."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossible de lire les messages enregistrés. Lancez une synchronisation pour les actualiser."
+            "value": "Impossible d’ouvrir la boîte de réception enregistrée. Vos données ont été conservées."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kayıtlı mesajlar okunamadı. Mesajları güncellemek için eşitleyin."
+            "value": "Kayıtlı gelen kutusu açılamadı. Verileriniz korundu."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossibile leggere i messaggi salvati. Sincronizzali per aggiornarli."
+            "value": "Impossibile aprire la posta salvata. I tuoi dati sono stati conservati."
           }
         }
       }
@@ -9240,6 +9417,703 @@
         }
       }
     },
+    "SMS Alert Sound": {
+      "extractionState": "manual",
+      "localizations": {
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "صدای اعلان پیامک"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "صوت إشعار الرسائل النصية"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sonido de aviso de SMS"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Son des notifications SMS"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suono notifiche SMS"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SMS bildirim sesi"
+          }
+        }
+      }
+    },
+    "System Default": {
+      "extractionState": "manual",
+      "localizations": {
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "پیش‌فرض سیستم"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الإعداد الافتراضي للنظام"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Predeterminado del sistema"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Par défaut du système"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Predefinito di sistema"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sistem varsayılanı"
+          }
+        }
+      }
+    },
+    "Soft Chime": {
+      "extractionState": "manual",
+      "localizations": {
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "زنگ ملایم"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "رنين هادئ"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Campanilla suave"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Carillon doux"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tocco delicato"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hafif çan"
+          }
+        }
+      }
+    },
+    "Double Chime": {
+      "extractionState": "manual",
+      "localizations": {
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "زنگ دوتایی"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "رنين مزدوج"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Campanilla doble"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Carillon double"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doppio tocco"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çift çan"
+          }
+        }
+      }
+    },
+    "Bright Ping": {
+      "extractionState": "manual",
+      "localizations": {
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "پینگ روشن"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "رنة حادة"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ping brillante"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ping clair"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ping brillante"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parlak ping"
+          }
+        }
+      }
+    },
+    "Digital Chime": {
+      "extractionState": "manual",
+      "localizations": {
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "زنگ دیجیتال"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "رنين رقمي"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Campanilla digital"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Carillon numérique"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tocco digitale"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dijital çan"
+          }
+        }
+      }
+    },
+    "Echo Chime": {
+      "extractionState": "manual",
+      "localizations": {
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "زنگ پژواک"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "رنين بالصدى"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Campanilla con eco"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Carillon avec écho"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tocco con eco"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yankılı çan"
+          }
+        }
+      }
+    },
+    "Glass Tap": {
+      "extractionState": "manual",
+      "localizations": {
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ضربهٔ شیشه‌ای"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نقرة زجاجية"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toque de cristal"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Touche de verre"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tocco di vetro"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cam tıkırtısı"
+          }
+        }
+      }
+    },
+    "Pluck": {
+      "extractionState": "manual",
+      "localizations": {
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "زخمه"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نغمة وترية"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cuerda pulsada"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Corde pincée"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Corda pizzicata"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tel tınısı"
+          }
+        }
+      }
+    },
+    "Soft Pop": {
+      "extractionState": "manual",
+      "localizations": {
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تق ملایم"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فرقعة خفيفة"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pop suave"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Petit pop"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pop leggero"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hafif pat sesi"
+          }
+        }
+      }
+    },
+    "Retro Blip": {
+      "extractionState": "manual",
+      "localizations": {
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بیپ قدیمی"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "صفير كلاسيكي"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pitido retro"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bip rétro"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bip rétro"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retro bip"
+          }
+        }
+      }
+    },
+    "Bell": {
+      "extractionState": "manual",
+      "localizations": {
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ناقوس"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جرس"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Campana"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloche"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Campana"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çan"
+          }
+        }
+      }
+    },
+    "Low Bell": {
+      "extractionState": "manual",
+      "localizations": {
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ناقوس بم"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جرس غليظ"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Campana grave"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloche grave"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Campana grave"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kalın sesli çan"
+          }
+        }
+      }
+    },
+    "Shimmer": {
+      "extractionState": "manual",
+      "localizations": {
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "طنین درخشان"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "رنين متلألئ"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Destello"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scintillement"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scintillio"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Işıltı"
+          }
+        }
+      }
+    },
+    "Melodic Chime": {
+      "extractionState": "manual",
+      "localizations": {
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "زنگ آهنگین"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "رنين لحني"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Campanilla melódica"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Carillon mélodique"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tocco melodico"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melodik çan"
+          }
+        }
+      }
+    },
+    "Sparkle": {
+      "extractionState": "manual",
+      "localizations": {
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جرقه"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بريق"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chispa"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Étincelle"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scintilla"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kıvılcım"
+          }
+        }
+      }
+    },
+    "Digital Pulse": {
+      "extractionState": "manual",
+      "localizations": {
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "پالس دیجیتال"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نبضة رقمية"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pulso digital"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impulsion numérique"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impulso digitale"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dijital darbe"
+          }
+        }
+      }
+    },
     "Notifications": {
       "extractionState": "manual",
       "localizations": {
@@ -11413,6 +12287,26 @@
         }
       }
     },
+    "Phone settings": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "تنظیمات گوشی"}}, "ar": {"stringUnit": {"state": "translated", "value": "إعدادات الهاتف"}}, "es": {"stringUnit": {"state": "translated", "value": "Ajustes del teléfono"}}, "fr": {"stringUnit": {"state": "translated", "value": "Réglages du téléphone"}}, "it": {"stringUnit": {"state": "translated", "value": "Impostazioni del telefono"}}, "tr": {"stringUnit": {"state": "translated", "value": "Telefon ayarları"}}}},
+    "Bluetooth discovery": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "جست‌وجوی بلوتوث"}}, "ar": {"stringUnit": {"state": "translated", "value": "البحث عبر البلوتوث"}}, "es": {"stringUnit": {"state": "translated", "value": "Búsqueda por Bluetooth"}}, "fr": {"stringUnit": {"state": "translated", "value": "Recherche Bluetooth"}}, "it": {"stringUnit": {"state": "translated", "value": "Ricerca Bluetooth"}}, "tr": {"stringUnit": {"state": "translated", "value": "Bluetooth taraması"}}}},
+    "Bluetooth connection": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "برقراری اتصال بلوتوث"}}, "ar": {"stringUnit": {"state": "translated", "value": "اتصال البلوتوث"}}, "es": {"stringUnit": {"state": "translated", "value": "Conexión Bluetooth"}}, "fr": {"stringUnit": {"state": "translated", "value": "Connexion Bluetooth"}}, "it": {"stringUnit": {"state": "translated", "value": "Connessione Bluetooth"}}, "tr": {"stringUnit": {"state": "translated", "value": "Bluetooth bağlantısı"}}}},
+    "Bluetooth service": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "سرویس بلوتوث"}}, "ar": {"stringUnit": {"state": "translated", "value": "خدمة البلوتوث"}}, "es": {"stringUnit": {"state": "translated", "value": "Servicio Bluetooth"}}, "fr": {"stringUnit": {"state": "translated", "value": "Service Bluetooth"}}, "it": {"stringUnit": {"state": "translated", "value": "Servizio Bluetooth"}}, "tr": {"stringUnit": {"state": "translated", "value": "Bluetooth hizmeti"}}}},
+    "Secure pairing": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "تأیید اتصال امن"}}, "ar": {"stringUnit": {"state": "translated", "value": "الاقتران الآمن"}}, "es": {"stringUnit": {"state": "translated", "value": "Vinculación segura"}}, "fr": {"stringUnit": {"state": "translated", "value": "Association sécurisée"}}, "it": {"stringUnit": {"state": "translated", "value": "Abbinamento sicuro"}}, "tr": {"stringUnit": {"state": "translated", "value": "Güvenli eşleştirme"}}}},
+    "Test message": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "ارسال و دریافت پیام آزمایشی"}}, "ar": {"stringUnit": {"state": "translated", "value": "رسالة الاختبار"}}, "es": {"stringUnit": {"state": "translated", "value": "Mensaje de prueba"}}, "fr": {"stringUnit": {"state": "translated", "value": "Message de test"}}, "it": {"stringUnit": {"state": "translated", "value": "Messaggio di prova"}}, "tr": {"stringUnit": {"state": "translated", "value": "Test mesajı"}}}},
+    "Bluetooth permission is missing": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "مجوز بلوتوث داده نشده است"}}, "ar": {"stringUnit": {"state": "translated", "value": "لم يُمنح إذن البلوتوث"}}, "es": {"stringUnit": {"state": "translated", "value": "Falta el permiso de Bluetooth"}}, "fr": {"stringUnit": {"state": "translated", "value": "L’autorisation Bluetooth est manquante"}}, "it": {"stringUnit": {"state": "translated", "value": "Manca l’autorizzazione Bluetooth"}}, "tr": {"stringUnit": {"state": "translated", "value": "Bluetooth izni verilmemiş"}}}},
+    "No phone is paired": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "گوشی دیگری جفت نشده است"}}, "ar": {"stringUnit": {"state": "translated", "value": "لا يوجد هاتف مقترن"}}, "es": {"stringUnit": {"state": "translated", "value": "No hay ningún teléfono vinculado"}}, "fr": {"stringUnit": {"state": "translated", "value": "Aucun téléphone associé"}}, "it": {"stringUnit": {"state": "translated", "value": "Nessun telefono abbinato"}}, "tr": {"stringUnit": {"state": "translated", "value": "Eşleştirilmiş telefon yok"}}}},
+    "The connection is paused": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "اتصال موقتاً متوقف است"}}, "ar": {"stringUnit": {"state": "translated", "value": "الاتصال متوقف مؤقتًا"}}, "es": {"stringUnit": {"state": "translated", "value": "La conexión está en pausa"}}, "fr": {"stringUnit": {"state": "translated", "value": "La connexion est en pause"}}, "it": {"stringUnit": {"state": "translated", "value": "La connessione è in pausa"}}, "tr": {"stringUnit": {"state": "translated", "value": "Bağlantı duraklatıldı"}}}},
+    "Bluetooth could not connect": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "اتصال بلوتوث برقرار نشد"}}, "ar": {"stringUnit": {"state": "translated", "value": "تعذّر الاتصال عبر البلوتوث"}}, "es": {"stringUnit": {"state": "translated", "value": "No se pudo conectar por Bluetooth"}}, "fr": {"stringUnit": {"state": "translated", "value": "La connexion Bluetooth a échoué"}}, "it": {"stringUnit": {"state": "translated", "value": "Connessione Bluetooth non riuscita"}}, "tr": {"stringUnit": {"state": "translated", "value": "Bluetooth bağlantısı kurulamadı"}}}},
+    "The Bluetooth service did not respond": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "سرویس بلوتوث پاسخ نداد"}}, "ar": {"stringUnit": {"state": "translated", "value": "لم تستجب خدمة البلوتوث"}}, "es": {"stringUnit": {"state": "translated", "value": "El servicio Bluetooth no respondió"}}, "fr": {"stringUnit": {"state": "translated", "value": "Le service Bluetooth n’a pas répondu"}}, "it": {"stringUnit": {"state": "translated", "value": "Il servizio Bluetooth non ha risposto"}}, "tr": {"stringUnit": {"state": "translated", "value": "Bluetooth hizmeti yanıt vermedi"}}}},
+    "Secure pairing failed": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "تأیید اتصال امن ناموفق بود"}}, "ar": {"stringUnit": {"state": "translated", "value": "تعذّر التحقق من الاقتران الآمن"}}, "es": {"stringUnit": {"state": "translated", "value": "Falló la vinculación segura"}}, "fr": {"stringUnit": {"state": "translated", "value": "L’association sécurisée a échoué"}}, "it": {"stringUnit": {"state": "translated", "value": "Abbinamento sicuro non riuscito"}}, "tr": {"stringUnit": {"state": "translated", "value": "Güvenli eşleştirme başarısız oldu"}}}},
+    "The Bluetooth link dropped": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "اتصال بلوتوث قطع شد"}}, "ar": {"stringUnit": {"state": "translated", "value": "انقطع اتصال البلوتوث"}}, "es": {"stringUnit": {"state": "translated", "value": "Se perdió el enlace Bluetooth"}}, "fr": {"stringUnit": {"state": "translated", "value": "La liaison Bluetooth a été interrompue"}}, "it": {"stringUnit": {"state": "translated", "value": "Il collegamento Bluetooth si è interrotto"}}, "tr": {"stringUnit": {"state": "translated", "value": "Bluetooth bağlantısı kesildi"}}}},
+    "Timed out": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "مهلت انتظار تمام شد"}}, "ar": {"stringUnit": {"state": "translated", "value": "انتهت مهلة الانتظار"}}, "es": {"stringUnit": {"state": "translated", "value": "Se agotó el tiempo de espera"}}, "fr": {"stringUnit": {"state": "translated", "value": "Le délai d’attente a expiré"}}, "it": {"stringUnit": {"state": "translated", "value": "Tempo di attesa scaduto"}}, "tr": {"stringUnit": {"state": "translated", "value": "Zaman aşımına uğradı"}}}},
+    "Attempt %lld · %@: %@ (%lld ms)": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "تلاش %1$lld · %2$@: %3$@ (%4$lld میلی‌ثانیه)"}}, "ar": {"stringUnit": {"state": "translated", "value": "المحاولة %1$lld · %2$@: %3$@ (%4$lld مللي ثانية)"}}, "es": {"stringUnit": {"state": "translated", "value": "Intento %1$lld · %2$@: %3$@ (%4$lld ms)"}}, "fr": {"stringUnit": {"state": "translated", "value": "Tentative %1$lld · %2$@ : %3$@ (%4$lld ms)"}}, "it": {"stringUnit": {"state": "translated", "value": "Tentativo %1$lld · %2$@: %3$@ (%4$lld ms)"}}, "tr": {"stringUnit": {"state": "translated", "value": "Deneme %1$lld · %2$@: %3$@ (%4$lld ms)"}}}},
+    "Testing: %@": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "در حال آزمایش: %@"}}, "ar": {"stringUnit": {"state": "translated", "value": "جارٍ الاختبار: %1$@"}}, "es": {"stringUnit": {"state": "translated", "value": "Probando: %1$@"}}, "fr": {"stringUnit": {"state": "translated", "value": "Test en cours : %1$@"}}, "it": {"stringUnit": {"state": "translated", "value": "Verifica in corso: %1$@"}}, "tr": {"stringUnit": {"state": "translated", "value": "Test ediliyor: %1$@"}}}},
+    "Send test report": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "ارسال گزارش آزمایش"}}, "ar": {"stringUnit": {"state": "translated", "value": "إرسال تقرير الاختبار"}}, "es": {"stringUnit": {"state": "translated", "value": "Enviar informe de prueba"}}, "fr": {"stringUnit": {"state": "translated", "value": "Envoyer le rapport de test"}}, "it": {"stringUnit": {"state": "translated", "value": "Invia report della verifica"}}, "tr": {"stringUnit": {"state": "translated", "value": "Test raporunu gönder"}}}},
+    "Send the phone model, app and system versions, Bluetooth and power settings, and test results to EZcall to improve connection reliability? The report contains no contacts, numbers, messages, Bluetooth addresses or pairing secrets.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "مدل گوشی، نسخهٔ برنامه و سیستم‌عامل، وضعیت بلوتوث و باتری و نتیجهٔ آزمایش برای بهبود اتصال به ایزی‌کال ارسال شوند؟ گزارش شامل مخاطبان، شماره‌ها، پیام‌ها، نشانی بلوتوث یا کلید جفت‌سازی نیست."}}, "ar": {"stringUnit": {"state": "translated", "value": "هل تريد إرسال طراز الهاتف وإصدارات التطبيق والنظام وإعدادات البلوتوث والطاقة ونتائج الاختبار إلى EZcall لتحسين الاتصال؟ لا يحتوي التقرير على جهات الاتصال أو الأرقام أو الرسائل أو عناوين البلوتوث أو مفاتيح الاقتران."}}, "es": {"stringUnit": {"state": "translated", "value": "¿Quieres enviar a EZcall el modelo del teléfono, las versiones de la aplicación y del sistema, los ajustes de Bluetooth y batería y los resultados de la prueba para mejorar la conexión? El informe no incluye contactos, números, mensajes, direcciones Bluetooth ni claves de vinculación."}}, "fr": {"stringUnit": {"state": "translated", "value": "Envoyer à EZcall le modèle du téléphone, les versions de l’application et du système, les réglages Bluetooth et de batterie et les résultats du test pour améliorer la connexion ? Le rapport ne contient ni contacts, ni numéros, ni messages, ni adresses Bluetooth, ni clés d’association."}}, "it": {"stringUnit": {"state": "translated", "value": "Vuoi inviare a EZcall il modello del telefono, le versioni dell’app e del sistema, le impostazioni Bluetooth e della batteria e i risultati della verifica per migliorare la connessione? Il report non contiene contatti, numeri, messaggi, indirizzi Bluetooth o chiavi di abbinamento."}}, "tr": {"stringUnit": {"state": "translated", "value": "Bağlantıyı iyileştirmek için telefon modeli, uygulama ve sistem sürümleri, Bluetooth ve pil ayarları ve test sonuçları EZcall’a gönderilsin mi? Raporda kişiler, numaralar, mesajlar, Bluetooth adresleri veya eşleştirme anahtarları yer almaz."}}}},
+    "Test report sent.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "گزارش آزمایش ارسال شد."}}, "ar": {"stringUnit": {"state": "translated", "value": "تم إرسال تقرير الاختبار."}}, "es": {"stringUnit": {"state": "translated", "value": "Informe de prueba enviado."}}, "fr": {"stringUnit": {"state": "translated", "value": "Rapport de test envoyé."}}, "it": {"stringUnit": {"state": "translated", "value": "Report della verifica inviato."}}, "tr": {"stringUnit": {"state": "translated", "value": "Test raporu gönderildi."}}}},
+    "Could not send the test report. Please try again.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "گزارش آزمایش ارسال نشد. دوباره تلاش کنید."}}, "ar": {"stringUnit": {"state": "translated", "value": "تعذّر إرسال تقرير الاختبار. حاول مرة أخرى."}}, "es": {"stringUnit": {"state": "translated", "value": "No se pudo enviar el informe de prueba. Inténtalo de nuevo."}}, "fr": {"stringUnit": {"state": "translated", "value": "Impossible d’envoyer le rapport de test. Réessayez."}}, "it": {"stringUnit": {"state": "translated", "value": "Impossibile inviare il report della verifica. Riprova."}}, "tr": {"stringUnit": {"state": "translated", "value": "Test raporu gönderilemedi. Tekrar deneyin."}}}},
     "Test Connection": {
       "extractionState": "manual",
       "localizations": {

@@ -168,8 +168,12 @@ struct ContactImportPicker: UIViewControllerRepresentable {
 @MainActor
 struct ContactImportReview: View {
     @ObservedObject var relay: RelayController
-    let selected: [RelayContact]
+    enum Target: Equatable { case sender, easyCall }
+    let target: Target
     @Environment(\.dismiss) private var dismiss
+    @State private var selection = ContactImportSelection()
+    @State private var loading = true
+    @State private var choosingManually = false
     @State private var progress = 0
     @State private var saved = 0
     @State private var duplicates = 0
@@ -179,31 +183,60 @@ struct ContactImportReview: View {
     @State private var stopRequested = false
     @State private var linkLost = false
 
+    private var canImport: Bool { target == .easyCall || relay.canWriteContacts }
+
     var body: some View {
         NavigationStack {
             List {
                 if started {
                     Section {
-                        ProgressView(value: Double(progress), total: Double(max(1, selected.count)))
-                        Text("Saved on Sender: \(saved)")
-                        if duplicates > 0 { Text("Duplicates skipped: \(duplicates)") }
+                        ProgressView(value: Double(progress), total: Double(max(1, selection.ids.count)))
+                        if target == .sender {
+                            Text("Saved on Sender: \(saved)")
+                            if duplicates > 0 { Text("Duplicates skipped: \(duplicates)") }
+                        } else if problem == nil {
+                            Text("Contacts Imported")
+                        }
                         if let problem { Text(problem.message).foregroundStyle(.secondary) }
                     }
                 }
                 Section {
-                    ForEach(selected) { contact in
-                        VStack(alignment: .leading) {
-                            Text(contact.name.isEmpty ? ezText("No Name") : contact.name)
-                            Text(contact.numbers.joined(separator: "\n"))
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                    if loading {
+                        ProgressView()
+                    } else if selection.candidates.isEmpty {
+                        Text("No Contacts to Import").foregroundStyle(.secondary)
+                    }
+                    if !started && !selection.candidates.isEmpty {
+                        Button(selection.allSelected ? LocalizedStringKey("Deselect All") : "Select All") {
+                            selection.toggleAll()
+                        }
+                    }
+                    ForEach(started ? selection.selected : selection.candidates) { contact in
+                        if started {
+                            contactRow(contact)
+                        } else {
+                            Toggle(isOn: Binding(
+                                get: { selection.ids.contains(contact.id) },
+                                set: { selection.select(contact.id, $0) }
+                            )) {
+                                contactRow(contact)
+                            }
                         }
                     }
                 } footer: {
-                    Text("EasyCall sends the names and phone numbers you selected to the linked Sender.")
+                    if target == .sender {
+                        Text("EasyCall sends the names and phone numbers you selected to the linked Sender.")
+                    } else {
+                        Text("EasyCall keeps the selected contacts on this device.")
+                    }
+                }
+                if !started && !loading {
+                    Section {
+                        Button("Choose Contacts Manually") { choosingManually = true }
+                    }
                 }
             }
-            .navigationTitle("Import Contacts to Sender")
+            .navigationTitle(target == .sender ? LocalizedStringKey("Import Contacts to Sender") : "Import Contacts to EasyCall")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -215,23 +248,59 @@ struct ContactImportReview: View {
                 }
                 if !started {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Import") { Task { await runImport() } }.disabled(!relay.canWriteContacts)
+                        Button("Import") { Task { await runImport() } }
+                            .disabled(selection.ids.isEmpty || !canImport)
                     }
                 }
             }
         }
         .interactiveDismissDisabled(running)
+        .task {
+            guard loading else { return }
+            if CNContactStore.authorizationStatus(for: .contacts) == .notDetermined {
+                _ = try? await CNContactStore().requestAccess(for: .contacts)
+            }
+            let contacts = await fetchPhoneContacts(excludingManagedCopies: true)
+            guard !Task.isCancelled else { return }
+            appendCandidates(contacts, select: false)
+            loading = false
+        }
+        .sheet(isPresented: $choosingManually) {
+            ContactImportPicker { contacts in
+                appendCandidates(contacts, select: true)
+                choosingManually = false
+            }
+        }
         .onChange(of: relay.canWriteContacts) { allowed in
-            if started && !allowed { linkLost = true }
+            if target == .sender && started && !allowed { linkLost = true }
+        }
+    }
+
+    private func appendCandidates(_ contacts: [RelayContact], select: Bool) {
+        selection.add(contacts.filter { $0.numbers.contains { ContactRules.numberKey($0) != nil } }, select: select)
+    }
+
+    private func contactRow(_ contact: RelayContact) -> some View {
+        VStack(alignment: .leading) {
+            Text(contact.name.isEmpty ? ezText("No Name") : contact.name)
+            Text(contact.numbers.joined(separator: "\n"))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
         }
     }
 
     private func runImport() async {
-        guard !started else { return }
+        let contacts = selection.selected
+        guard !started, !contacts.isEmpty, canImport else { return }
         started = true
+        if target == .easyCall {
+            if !relay.importDeviceContacts(contacts) { problem = .failed }
+            progress = contacts.count
+            return
+        }
         running = true
         defer { running = false }
-        for contact in selected {
+        for contact in contacts {
             if stopRequested { break }
             if linkLost || !relay.canWriteContacts { problem = .denied; break }
             let status = await withCheckedContinuation { (continuation: CheckedContinuation<ContactWriteStatus, Never>) in
