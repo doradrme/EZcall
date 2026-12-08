@@ -781,7 +781,8 @@ internal class Peripheral(
             require(readyPeer(credential.id) == null)
             val link = ReceiverLink(credential.id, supportsPingReply = message.opt("ping_reply") == "1",
                 supportsSmsTombstones = message.opt("sms_tombstones") == "1",
-                supportsSmsLan = message.opt(LanSmsSync.CAPABILITY) == "1")
+                supportsSmsLan = message.opt(LanSmsSync.CAPABILITY) == "1",
+                supportsCalibration = connection.audioRouteV2 && message.opt("audio_calibration") == "1")
             try {
                 require(onReady(credential, link, next, receiverName))
             } finally {

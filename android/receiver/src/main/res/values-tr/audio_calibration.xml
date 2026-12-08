@@ -1,0 +1,5 @@
+<resources>
+    <string name="r_calibration_listen">Şimdi dinleyin. Üçüncü telefondaki kişiden konuşmasını isteyin.</string>
+    <string name="r_calibration_speak">Şimdi bu telefondan konuşun. Cümleler arasında duraklayın, ardından karşı taraftan yanıt vermesini isteyin.</string>
+    <string name="r_calibration_done">Arama sesi kurulumu başarılı. Aramayı kapatabilirsiniz.</string>
+</resources>

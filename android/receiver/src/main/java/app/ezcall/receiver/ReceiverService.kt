@@ -239,6 +239,7 @@ internal class ReceiverService : Service() {
     private var lastReadyID = 0
     private var pendingReadyID = 0
     private var audioCommitted = false
+    private var calibratingAudio = false
     private val retryAudioReadiness = Runnable { updateAudioReadiness() }
     private var lanAudio: LanAudio? = null
     private var lastWifiAudioAt: Long? = null
@@ -1251,7 +1252,12 @@ internal class ReceiverService : Service() {
                 if (mode != "normal" && mode != "redirect") return
                 audioCommitted = true
                 realAudioLog()?.add("Sender call audio active in ${mode} mode")
-                show("Call audio is on this phone.")
+                show(if (calibratingAudio) getString(R.string.r_calibration_listen) else "Call audio is on this phone.")
+            }
+            "audio_calibration_speak", "audio_calibration_done" -> if (calibratingAudio && audioCommitted &&
+                id == audioID && message.optInt("audio_session") == audioSession &&
+                message.optInt("ready_id") == pendingReadyID) {
+                show(getString(if (type == "audio_calibration_speak") R.string.r_calibration_speak else R.string.r_calibration_done))
             }
             "audio_retry", "audio_stop" -> if (id == audioID || audioID == null && audioIntentID == id) {
                 val session = message.optInt("audio_session").takeIf { it > 0 }
@@ -1774,6 +1780,7 @@ internal class ReceiverService : Service() {
         audioID = id
         audioIntentID = id
         audioSession = session
+        calibratingAudio = session != null && message.optBoolean("audio_calibration")
         dtmfOffered = message.optBoolean("dtmf")
         if (session != null) latestAudioSession = session
         val offeredLanPcm = message.optBoolean(LanPcm.CAPABILITY)
@@ -1865,6 +1872,15 @@ internal class ReceiverService : Service() {
             handler.post { if (seal === cipher) testStep(step, id) }
         } else null, onTestDetail = detail,
             onTestPlayedPacket = log?.let { test -> { sequence -> test.track(AudioTestMetric.PCM_WRITTEN, sequence) } },
+            onCalibrationSpeech = if (calibratingAudio && session != null) {
+                {
+                    handler.post {
+                        if (seal === cipher && audioCommitted && pendingReadyID > 0) send("audio_calibration_played", id,
+                            JSONObject().put("audio_session", session).put("ready_id", pendingReadyID))
+                    }
+                    Unit
+                }
+            } else null,
             testLog = log, echoSequence = echoSequence, paired = pairedAudio)
         if (state.microphoneOffered && microphoneDeferred) prepareMicrophone(requested = true)
         if (microphone) startMicrophone()

@@ -2,7 +2,7 @@ package app.ezcall.android
 
 internal class ReceiverCredential(val id: String, val key: ByteArray, val legacy: Boolean)
 internal class ReceiverLink(val id: String, val supportsPingReply: Boolean = false, val supportsSmsTombstones: Boolean = false,
-                            val supportsSmsLan: Boolean = false) {
+                            val supportsSmsLan: Boolean = false, val supportsCalibration: Boolean = false) {
     var supportsAudioRetry = false
 
     fun audioStateType(retrying: Boolean): String? =

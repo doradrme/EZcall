@@ -389,6 +389,7 @@ final class RelayController: NSObject, ObservableObject {
         let lan_pcm_10: Bool?
         let test_echo_sequence: UInt32?
         let audio_media: String?
+        let audio_calibration: Bool?
     }
 
     private enum CallMedia: String, Decodable { case gatt, coc, wifi }
@@ -403,6 +404,19 @@ final class RelayController: NSObject, ObservableObject {
         let audio_session: Int
         let ready_id: Int
         let mode: String
+    }
+
+    private struct CalibrationProgress: Decodable {
+        let id: UUID
+        let audio_session: Int
+        let ready_id: Int
+    }
+
+    private struct CalibrationPlayback: Encodable {
+        let type = "audio_calibration_played"
+        let id: String
+        let audio_session: Int
+        let ready_id: Int
     }
 
     private struct Notice: Decodable {
@@ -3532,8 +3546,14 @@ final class RelayController: NSObject, ObservableObject {
                   callAudioEngineRunning, !callReconnecting, ["normal", "redirect"].contains(route.mode) else { return }
             callAudioActive = true
             recordDiagnostic(.audioActive)
-            feedback = nil
+            feedback = callAudio?.calibrating == true ? String(localized: "Listen now. Ask the person on the third phone to speak.") : nil
             audioReport?.add(.senderAudioActive, details: ["mode": route.mode])
+        case "audio_calibration_speak", "audio_calibration_done":
+            let progress = try decoder.decode(CalibrationProgress.self, from: payload)
+            guard callAudio?.calibrating == true, callAudioActive, progress.id == audioCallID,
+                  progress.audio_session == audioSession, progress.ready_id == pendingReadyID else { return }
+            feedback = header.type == "audio_calibration_speak" ? String(localized: "Speak into this phone now. Pause between sentences, then ask the other person to reply.")
+                : String(localized: "Call audio setup passed. You can hang up.")
         case "audio_retry", "audio_stop":
             let notice = try decoder.decode(Notice.self, from: payload)
             if let offer = incomingAudioOffer, offer.id == notice.id, offer.audio_session == notice.audio_session {
@@ -3853,6 +3873,18 @@ final class RelayController: NSObject, ObservableObject {
             } else {
                 microphoneEvent = nil
             }
+            let calibrationSpeech: (@Sendable () -> Void)?
+            if start.audio_calibration == true, let session = start.audio_session {
+                calibrationSpeech = { [weak self] in
+                    DispatchQueue.main.async {
+                        guard let self, self.audioStreamID == streamID, self.audioCallID == id, self.callAudioActive,
+                              self.audioSession == session, let ready = self.pendingReadyID else { return }
+                        _ = self.send(CalibrationPlayback(id: id.uuidString.lowercased(), audio_session: session, ready_id: ready))
+                    }
+                }
+            } else {
+                calibrationSpeech = nil
+            }
             let audio = try CallAudio(key: key, uplink: uplink, payloadLimit: payloadLimit,
                                       pairFrames: start.audio_pairs == true, lanPCM: lanPCM, senderDtmf: start.dtmf == true,
                                       routeChanged: { [weak self] activation in
@@ -3865,7 +3897,7 @@ final class RelayController: NSObject, ObservableObject {
                     self.pauseAudioEngine(keepingConnection: connected)
                     self.startCallAudioEngine(audio, keepingConnection: connected)
                 }
-            }, microphoneEvent: microphoneEvent) { [weak self] packet, activation, capturedAt in
+            }, calibrationSpeech: calibrationSpeech, microphoneEvent: microphoneEvent) { [weak self] packet, activation, capturedAt in
                 let deadline = capturedAt.advanced(by: CallAudio.microphoneBudget)
                 DispatchQueue.main.async {
                     guard let self, self.audioStreamID == streamID, self.audioActivation == activation,

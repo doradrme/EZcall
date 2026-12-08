@@ -1,0 +1,5 @@
+<resources>
+    <string name="r_calibration_listen">استمع الآن. اطلب من الشخص على الهاتف الثالث التحدث.</string>
+    <string name="r_calibration_speak">تحدث على هذا الهاتف الآن. توقف قليلاً بين الجمل، ثم اطلب من الطرف الآخر الرد.</string>
+    <string name="r_calibration_done">نجح إعداد صوت المكالمة. يمكنك إنهاء المكالمة.</string>
+</resources>

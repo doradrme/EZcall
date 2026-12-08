@@ -1,0 +1,5 @@
+<resources>
+    <string name="r_calibration_listen">حالا گوش کنید. از طرف مقابل بخواهید با گوشی سوم صحبت کند.</string>
+    <string name="r_calibration_speak">حالا با این گوشی صحبت کنید. بین جمله‌ها مکث کنید و بعد از طرف مقابل بخواهید جواب بدهد.</string>
+    <string name="r_calibration_done">تنظیم صدا موفق بود. می‌توانید تماس را پایان دهید.</string>
+</resources>

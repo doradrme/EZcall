@@ -39,6 +39,17 @@ internal object UplinkHealth {
 
     fun lastAutomaticRouteIsNormal(context: Context) = readRoute(context, LAST_ROUTE)
 
+    fun calibration(context: Context, receiver: String): CallAudioCalibration.Route? {
+        val key = "${Build.FINGERPRINT}|"
+        val stored = prefs(context).getString("audio_calibration_$receiver", null) ?: return null
+        if (!stored.startsWith(key)) return null
+        return CallAudioCalibration.decode(stored.removePrefix(key))
+    }
+
+    fun saveCalibration(context: Context, receiver: String, route: CallAudioCalibration.Route) {
+        prefs(context).edit().putString("audio_calibration_$receiver", "${Build.FINGERPRINT}|${route.encode()}").apply()
+    }
+
     fun preferredAutomaticRouteIsNormal(context: Context) = preferredAutomaticRoute(
         lastAutomaticRouteIsNormal(context), readRoute(context, FAILED_ROUTE),
         heard(context, RealCallAudioTest.Mode.NORMAL), heard(context, RealCallAudioTest.Mode.REDIRECT)

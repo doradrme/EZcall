@@ -1,0 +1,5 @@
+<resources>
+    <string name="r_calibration_listen">Ascolta ora. Chiedi alla persona sul terzo telefono di parlare.</string>
+    <string name="r_calibration_speak">Parla ora su questo telefono. Fai una pausa tra le frasi, poi chiedi all’altra persona di rispondere.</string>
+    <string name="r_calibration_done">Configurazione audio riuscita. Puoi riagganciare.</string>
+</resources>
