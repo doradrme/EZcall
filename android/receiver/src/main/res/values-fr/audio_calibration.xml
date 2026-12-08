@@ -1,0 +1,5 @@
+<resources>
+    <string name="r_calibration_listen">Écoutez maintenant. Demandez à la personne sur le troisième téléphone de parler.</string>
+    <string name="r_calibration_speak">Parlez maintenant sur ce téléphone. Marquez des pauses entre les phrases, puis demandez à votre interlocuteur de répondre.</string>
+    <string name="r_calibration_done">La configuration du son a réussi. Vous pouvez raccrocher.</string>
+</resources>

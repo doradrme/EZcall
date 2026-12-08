@@ -1,0 +1,14 @@
+<resources>
+    <string name="s_calibration_intro">Configura el audio en ambos sentidos con una llamada real a un tercer teléfono.</string>
+    <string name="s_calibration_start">Iniciar configuración automática</string>
+    <string name="s_calibration_help">%1$s\n\nMantén el teléfono emisor lejos de la conversación. Sigue las instrucciones para escuchar y hablar en el receptor. Mantén la llamada abierta mientras se comprueban las rutas.</string>
+    <string name="s_calibration_connecting">Comprobando una ruta de audio. Mantén la llamada abierta.</string>
+    <string name="s_calibration_listen">Escucha en el receptor. Pide a la otra persona que hable unos segundos desde el tercer teléfono.</string>
+    <string name="s_calibration_speak">Habla ahora en el receptor. Haz pausas entre frases y pide a la otra persona que responda.</string>
+    <string name="s_calibration_passed">Se confirmó el audio en ambos sentidos. La ruta se guardó para este par de teléfonos. Ya puedes colgar.</string>
+    <string name="s_calibration_failed">La configuración automática no pudo verificar el audio en ambos sentidos. Envía un informe de diagnóstico o vuelve a intentarlo.</string>
+    <string name="s_calibration_saved">Ruta de audio guardada</string>
+    <string name="s_calibration_saved_detail">%1$s · %2$s. Toca para volver a configurar.</string>
+    <string name="s_calibration_gatt">Bluetooth GATT</string>
+    <string name="s_calibration_update_receiver">Actualiza ezcall en el teléfono receptor para usar la configuración automática. Las llamadas habituales siguen disponibles.</string>
+</resources>
