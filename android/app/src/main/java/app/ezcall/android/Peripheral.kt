@@ -12,9 +12,10 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothServerSocket
 import android.bluetooth.BluetoothStatusCodes
-import android.bluetooth.le.AdvertiseCallback
 import android.bluetooth.le.AdvertiseData
-import android.bluetooth.le.AdvertiseSettings
+import android.bluetooth.le.AdvertisingSet
+import android.bluetooth.le.AdvertisingSetCallback
+import android.bluetooth.le.AdvertisingSetParameters
 import android.content.Context
 import android.os.Build
 import android.os.Handler
@@ -40,6 +41,10 @@ internal fun bleAudioAvailable(subscribed: Boolean, mtu: Int) =
 
 internal fun restartGattOnDiscoveryTimeout(serviceAdded: Boolean, hasPeers: Boolean, advertisingRetried: Boolean) =
     !serviceAdded || (!hasPeers && advertisingRetried)
+
+// A legacy scan response must also fit the 128-bit Service Data field and its two-byte marker.
+internal fun fitsAccessoryAdvertisementName(name: String?) =
+    name != null && name.toByteArray(Charsets.UTF_8).size in 1..9
 
 // shortcut: keep discovery running on the tested A17 firmware until call-start stability is verified elsewhere.
 internal fun pauseBleDiscoveryForAudio(model: String, build: String) =
@@ -89,11 +94,12 @@ internal class Peripheral(
     private val advertiser = manager.adapter?.bluetoothLeAdvertiser
     private var server: BluetoothGattServer? = null
     private var serviceAdded = false
-    private var advertisement: AdvertiseCallback? = null
+    private var advertisement: AccessoryAdvertisement? = null
     private var retriedAdvertisingTimeout = false
     private var clearingBulk = false
     private var openedAt = 0L
     private val peers = linkedMapOf<BluetoothDevice, Peer>()
+    private val accessoryBondAttempts = mutableSetOf<String>()
     private val cocRetryAfter = mutableMapOf<String, Long>()
     private val disconnecting = mutableMapOf<BluetoothDevice, Peer>()
     @Volatile private var outstanding: Transmission? = null
@@ -117,6 +123,19 @@ internal class Peripheral(
         }
     }
     private val retryAdvertising = Runnable { advertise() }
+    private val resumeAdvertising = Runnable {
+        val current = advertisement
+        val set = current?.set
+        if (set != null && canAdvertise()) {
+            handler.removeCallbacks(discoveryDeadline)
+            handler.postDelayed(discoveryDeadline, DISCOVERY_TIMEOUT_MS)
+            try {
+                set.enableAdvertising(true, 0, 0)
+            } catch (_: RuntimeException) {
+                recreateAdvertisement()
+            }
+        }
+    }
     private val transmit = BluetoothGattCharacteristic(Wire.transmit, BluetoothGattCharacteristic.PROPERTY_INDICATE, 0)
     private val receive = BluetoothGattCharacteristic(
         Wire.receive, BluetoothGattCharacteristic.PROPERTY_WRITE, BluetoothGattCharacteristic.PERMISSION_WRITE
@@ -240,9 +259,8 @@ internal class Peripheral(
                 if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                     val sinceOpen = SystemClock.elapsedRealtime() - openedAt
                     val carried = device in carriedLinks || (advertisement == null && sinceOpen < CARRIED_LINK_MS)
-                    // Connectable legacy advertising stops when a central connects.
-                    if (advertisement != null) stopAdvertising()
-                    advertise()
+                    // Legacy advertising stops on connection. Keep its identity for the next scan.
+                    refreshAdvertisingSet()
                     if (device in peers || device in disconnecting) return@post
                     if (peers.size >= MAX_LINKS) {
                         active.cancelConnection(device)
@@ -261,7 +279,11 @@ internal class Peripheral(
                             manager.getConnectionState(device, BluetoothProfile.GATT) == BluetoothProfile.STATE_CONNECTED
                         }.getOrDefault(false)) return@post
                     disconnecting.remove(device)
-                    val connection = peers[device] ?: return@post
+                    val connection = peers[device]
+                    if (connection == null) {
+                        if (peers.isEmpty()) refreshAdvertisingSet()
+                        return@post
+                    }
                     val stage = when {
                         connection.ready -> LinkStage.ROUND_TRIP
                         connection.controlStarted -> LinkStage.AUTHENTICATION
@@ -272,6 +294,7 @@ internal class Peripheral(
                     testLog()?.add("BLE disconnected: status=$status")
                     connection.endReason = "Gatt closed by stack, status=$status"
                     remove(connection)
+                    if (peers.isEmpty()) refreshAdvertisingSet()
                 }
             }
         }
@@ -693,12 +716,12 @@ internal class Peripheral(
             audioActive = active
             // Avoid toggling advertising at the call boundary on the affected A17 firmware.
             if (active && pauseDiscoveryForAudio) {
-                stopAdvertising()
+                pauseAdvertisingSet()
                 trace("GATT discovery paused during call audio")
             } else if (active) {
                 trace("GATT discovery stays active during call audio")
             } else if (resumeDiscovery && pauseDiscoveryForAudio) {
-                advertise()
+                if (advertisement == null) advertise() else handler.post(resumeAdvertising)
                 trace("GATT discovery resumed after call audio")
             }
         }
@@ -805,6 +828,18 @@ internal class Peripheral(
                 }
             }
             check(sendTo(credential.id, JSONObject().put("type", "ready")))
+            if (message.optString("accessory_bond") == "1") {
+                handler.postDelayed({
+                    if (peers[connection.device] === connection && connection.ready && !connection.closing && !audioActive) {
+                        runCatching {
+                            if (connection.device.bondState == BluetoothDevice.BOND_NONE &&
+                                accessoryBondAttempts.add(credential.id)) {
+                                trace("Accessory BLE bond requested: ${connection.device.createBond()}")
+                            }
+                        }.onFailure { trace("Accessory BLE bond request failed: ${it.javaClass.simpleName}") }
+                    }
+                }, 1_000)
+            }
             if (CallAudio.Setup.mediaPreference(appContext) != CallMediaPreference.WIFI) offerCoC(connection)
             return
         }
@@ -927,57 +962,115 @@ internal class Peripheral(
         disconnect(connection, "Handshake timed out, subscribed=${connection.subscribed}, hello=${connection.session != null}")
     }
 
-    private fun advertise() {
-        if (advertisement != null || !serviceAdded || (audioActive && pauseDiscoveryForAudio)) return
-        val callback = object : AdvertiseCallback() {
-            override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
-                handler.post {
-                    if (advertisement !== this) return@post
-                    handler.removeCallbacks(discoveryDeadline)
-                    retriedAdvertisingTimeout = false
-                    onAdvertising()
-                    if (peers.isEmpty()) ConnectionCheck.signal(LinkStage.DISCOVERY)
-                }
-            }
+    private fun canAdvertise() = serviceAdded && !(audioActive && pauseDiscoveryForAudio)
 
-            override fun onStartFailure(errorCode: Int) {
-                handler.post {
-                    if (advertisement !== this) return@post
+    private inner class AccessoryAdvertisement(private val includeName: Boolean) : AdvertisingSetCallback() {
+        var set: AdvertisingSet? = null
+
+        override fun onAdvertisingSetStarted(set: AdvertisingSet?, txPower: Int, status: Int) {
+            handler.post {
+                if (advertisement !== this) return@post
+                if (status == ADVERTISE_SUCCESS && set != null) {
+                    this.set = set
+                    if (canAdvertise()) advertisingAvailable() else pauseAdvertisingSet()
+                } else {
                     advertisement = null
-                    if (peers.isEmpty()) ConnectionCheck.signal(LinkStage.DISCOVERY, LinkIssue.SCAN_FAILED, errorCode)
-                    journal(if (errorCode == ADVERTISE_FAILED_FEATURE_UNSUPPORTED) ConnectionJournal.Code.BLE_UNSUPPORTED
-                        else ConnectionJournal.Code.BLE_ADVERTISE_FAILED, "error=$errorCode")
-                    if (errorCode == ADVERTISE_FAILED_FEATURE_UNSUPPORTED) {
-                        handler.removeCallbacks(discoveryDeadline)
-                        if (peers.isEmpty()) onUnsupported()
-                    } else if (peers.isEmpty()) onError("Bluetooth discovery failed ($errorCode).")
-                    else handler.postDelayed(retryAdvertising, 1_000)
+                    if (includeName && status == ADVERTISE_FAILED_DATA_TOO_LARGE) advertise(includeName = false)
+                    else advertisingFailed(status)
                 }
             }
         }
+
+        override fun onAdvertisingEnabled(set: AdvertisingSet, enabled: Boolean, status: Int) {
+            handler.post {
+                if (advertisement !== this) return@post
+                if (status != ADVERTISE_SUCCESS) recreateAdvertisement()
+                else if (enabled && canAdvertise()) advertisingAvailable()
+                else if (enabled) pauseAdvertisingSet()
+            }
+        }
+    }
+
+    private fun advertisingAvailable() {
+        handler.removeCallbacks(discoveryDeadline)
+        retriedAdvertisingTimeout = false
+        onAdvertising()
+        if (peers.isEmpty()) ConnectionCheck.signal(LinkStage.DISCOVERY)
+    }
+
+    private fun advertisingFailed(status: Int) {
+        if (peers.isEmpty()) ConnectionCheck.signal(LinkStage.DISCOVERY, LinkIssue.SCAN_FAILED, status)
+        journal(if (status == AdvertisingSetCallback.ADVERTISE_FAILED_FEATURE_UNSUPPORTED) ConnectionJournal.Code.BLE_UNSUPPORTED
+            else ConnectionJournal.Code.BLE_ADVERTISE_FAILED, "error=$status")
+        if (status == AdvertisingSetCallback.ADVERTISE_FAILED_FEATURE_UNSUPPORTED) {
+            handler.removeCallbacks(discoveryDeadline)
+            if (peers.isEmpty()) onUnsupported()
+        } else if (peers.isEmpty()) onError("Bluetooth discovery failed ($status).")
+        else handler.postDelayed(retryAdvertising, 1_000)
+    }
+
+    private fun advertise(includeName: Boolean = fitsAccessoryAdvertisementName(
+        runCatching { manager.adapter?.name }.getOrNull()
+    )) {
+        if (advertisement != null || !canAdvertise()) return
+        val callback = AccessoryAdvertisement(includeName)
         advertisement = callback
         handler.removeCallbacks(discoveryDeadline)
         handler.postDelayed(discoveryDeadline, DISCOVERY_TIMEOUT_MS)
+        val service = ParcelUuid(Wire.service)
         try {
-            advertiser?.startAdvertising(
-                AdvertiseSettings.Builder().setConnectable(true)
-                    .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
-                    .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM).build(),
-                AdvertiseData.Builder().setIncludeDeviceName(false).addServiceUuid(ParcelUuid(Wire.service)).build(),
-                callback
+            advertiser?.startAdvertisingSet(
+                AdvertisingSetParameters.Builder().setLegacyMode(true).setConnectable(true).setScannable(true)
+                    .setInterval(AdvertisingSetParameters.INTERVAL_LOW)
+                    .setTxPowerLevel(AdvertisingSetParameters.TX_POWER_MEDIUM).build(),
+                AdvertiseData.Builder().addServiceUuid(service).build(),
+                AdvertiseData.Builder().addServiceData(service, "EZ".toByteArray(Charsets.US_ASCII))
+                    .setIncludeDeviceName(includeName).build(),
+                null, null, callback
             )
+        } catch (_: IllegalArgumentException) {
+            advertisement = null
+            if (includeName) advertise(includeName = false)
+            else advertisingFailed(AdvertisingSetCallback.ADVERTISE_FAILED_DATA_TOO_LARGE)
         } catch (_: SecurityException) {
             advertisement = null
             onError("Bluetooth permission is unavailable.")
         }
     }
 
+    private fun pauseAdvertisingSet() {
+        handler.removeCallbacks(resumeAdvertising)
+        val set = advertisement?.set ?: return
+        handler.removeCallbacks(discoveryDeadline)
+        try {
+            set.enableAdvertising(false, 0, 0)
+        } catch (_: RuntimeException) {
+            stopAdvertising()
+        }
+    }
+
+    private fun refreshAdvertisingSet() {
+        if (!canAdvertise()) return
+        if (advertisement?.set == null) {
+            advertise()
+        } else {
+            pauseAdvertisingSet()
+            if (advertisement == null) advertise() else handler.postDelayed(resumeAdvertising, 150)
+        }
+    }
+
+    private fun recreateAdvertisement() {
+        stopAdvertising()
+        advertise()
+    }
+
     private fun stopAdvertising() {
         handler.removeCallbacks(discoveryDeadline)
         handler.removeCallbacks(retryAdvertising)
+        handler.removeCallbacks(resumeAdvertising)
         val callback = advertisement ?: return
         advertisement = null
-        runCatching { advertiser?.stopAdvertising(callback) }
+        runCatching { advertiser?.stopAdvertisingSet(callback) }
     }
 
     private fun disconnect(connection: Peer, reason: String) {

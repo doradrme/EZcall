@@ -1361,16 +1361,23 @@ private struct PairView: View {
     private var pairingAction: some View {
         if relay.isPairing {
             VStack(spacing: 8) {
-                HStack(spacing: 10) {
-                    if relay.status.inProgress { ProgressView() }
-                    Text(LocalizedStringKey(relay.status.title)).font(.headline)
-                }
-                .frame(minHeight: 50)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.updatesFrequently)
-
-                if relay.status == .denied {
-                    ProminentButton(title: "Open Settings", action: openSettings)
+                if #available(iOS 18, *), relay.awaitingAccessorySetup {
+                    ProminentButton(title: "Choose Android in Bluetooth", action: relay.chooseBluetoothAccessory)
+                        .disabled(!relay.accessorySessionReady || relay.choosingBluetoothAccessory)
+                    Button("Connect Without Accessory Setup", action: relay.continueWithoutAccessorySetup)
+                        .frame(minHeight: 44)
+                        .disabled(relay.choosingBluetoothAccessory)
+                } else {
+                    HStack(spacing: 10) {
+                        if relay.status.inProgress { ProgressView() }
+                        Text(LocalizedStringKey(relay.status.title)).font(.headline)
+                    }
+                    .frame(minHeight: 50)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.updatesFrequently)
+                    if relay.status == .denied {
+                        ProminentButton(title: "Open Settings", action: openSettings)
+                    }
                 }
                 Button("Cancel") { relay.cancelPairing() }
                     .frame(minHeight: 44)

@@ -611,6 +611,7 @@ struct PairingRecord: Codable {
     let next: Data?
     let cacheKey: Data
     let peripheralID: UUID
+    let accessoryRegistered: Bool?
 }
 
 struct PendingSMSRequest: Codable {
