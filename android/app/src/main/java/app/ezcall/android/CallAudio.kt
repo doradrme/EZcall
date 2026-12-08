@@ -21,7 +21,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
-internal fun supportsPstnCallAudio(sdk: Int = Build.VERSION.SDK_INT) = sdk >= Build.VERSION_CODES.TIRAMISU
+internal fun supportsPstnCallAudio(sdk: Int = Build.VERSION.SDK_INT) =
+    sdk >= Build.VERSION_CODES.TIRAMISU || KarexiTalk.present
 internal fun supportsHandsetAudioIsolation(sdk: Int = Build.VERSION.SDK_INT) = sdk > Build.VERSION_CODES.TIRAMISU
 
 /**
@@ -472,6 +473,7 @@ internal class CallAudio(private val context: Context, private val events: Event
 
         private fun launch(context: Context, connectPort: Int?, method: Method, interactive: Boolean = false,
                            onRootGranted: (() -> Unit)? = null): Link {
+            if (KarexiTalk.present) return launchFirmware(context)
             if (usb.hasRequest(STARTUP_MS)) {
                 if (!interactive) open(context)?.let { return it }
                 throw ComponentNotReady()
@@ -517,6 +519,17 @@ internal class CallAudio(private val context: Context, private val events: Event
                 if (current.input.read() != -1) throw ComponentNotReady()
             }
             return null
+        }
+
+        private fun launchFirmware(context: Context): Link {
+            open(context)?.let { return it }
+            val (port, token) = credentials(context)
+            KarexiTalk.ensureServer(context, port, token)
+            repeat(24) {
+                Thread.sleep(250)
+                open(context)?.let { return it }
+            }
+            throw ComponentNotReady()
         }
 
         private const val ROOT_GRANTED = "ezcall-root-granted"

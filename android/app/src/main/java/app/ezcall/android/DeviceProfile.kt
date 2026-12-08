@@ -42,7 +42,8 @@ internal object DeviceProfile {
 
     fun callAudioSupport(sdk: Int, telephony: Boolean, method: String?, interceptable: Boolean?) = when {
         !telephony -> Verdict(Support.UNSUPPORTED, "no telephony")
-        sdk < Build.VERSION_CODES.TIRAMISU -> Verdict(Support.UNSUPPORTED, "SIM call audio needs Android 13 or later")
+        sdk < Build.VERSION_CODES.TIRAMISU && !KarexiTalk.present ->
+            Verdict(Support.UNSUPPORTED, "SIM call audio needs Android 13 or later")
         interceptable == false -> Verdict(Support.UNSUPPORTED, "firmware doesn't expose telephony audio")
         method == null -> Verdict(Support.NEEDS_SETUP, "no call audio setup method")
         interceptable == null -> Verdict(Support.NEEDS_SETUP, "start call audio to check the firmware")

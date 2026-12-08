@@ -42,7 +42,7 @@ import kotlin.system.exitProcess
  * Call audio component started as shell or root. It exchanges call audio with an authenticated ezcall relay on loopback.
  */
 @SuppressLint("MissingPermission")
-class CallAudioServer private constructor(private val token: ByteArray) {
+class CallAudioServer private constructor(private val token: ByteArray, private val inProcess: Boolean = false) {
     private val audio: AudioManager? by lazy(::audioManager)
     private val clients = AtomicInteger()
     private val handset = HandsetAudio()
@@ -132,7 +132,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                             handset.resumeHandset()
                         }
                         SenderRadioTools.restorePendingAirplane()
-                        exitProcess(0)
+                        if (!inProcess) exitProcess(0)
                     }
                 }
             }
@@ -403,6 +403,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             } finally {
                 runCatching { record?.release() }
                 runCatching { track?.release() }
+                if (KarexiTalk.present) KarexiTalk.setActive(AudioProcessContext.context, false)
             }
             sendEvidence(evidence)
         }
@@ -810,6 +811,10 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         private fun checkTelephonyOutput(sink: AudioTrack) {
             // Some HALs only report the route after playback starts.
             val route = sink.routedDevice?.type
+            if (KarexiTalk.present) {
+                outputType = route
+                return
+            }
             outputType = route
             check(route == null || route == AudioDeviceInfo.TYPE_TELEPHONY) {
                 "Uplink left the modem route (device type=$route, mode=${modeName()})"
@@ -820,6 +825,12 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             .setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()
 
         private fun openTelephonyDownlink() {
+            if (KarexiTalk.present) {
+                KarexiTalk.setActive(AudioProcessContext.context, true)
+                record = KarexiTalk.openDownlink()
+                openError = if (record == null) "not_recording" else null
+                return
+            }
             val intercepted = runCatching {
                 hidden("getCallDownlinkExtractionAudioRecord", downlinkFormat()) as? AudioRecord
             }.getOrElse { error ->
@@ -836,6 +847,11 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         }
 
         private fun openUplink() {
+            if (KarexiTalk.present) {
+                track = KarexiTalk.openUplink()
+                openError = if (track == null) "not_initialized" else null
+                return
+            }
             val format = AudioFormat.Builder().setSampleRate(AudioBridge.SAMPLE_RATE)
                 .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()
             val candidate = runCatching { hidden("getCallUplinkInjectionAudioTrack", format) as? AudioTrack }.getOrElse { error ->
@@ -1033,9 +1049,9 @@ class CallAudioServer private constructor(private val token: ByteArray) {
     }
 
     // Android 13 system APIs route call audio through the HAL's telephony RX and TX devices when the phone has them.
-    private fun canIntercept(): Boolean = supportsPstnCallAudio() && runCatching {
+    private fun canIntercept(): Boolean = supportsPstnCallAudio() && (KarexiTalk.present || runCatching {
         AudioManager::class.java.getMethod("isPstnCallAudioInterceptable").invoke(audio) == true
-    }.getOrDefault(false)
+    }.getOrDefault(false))
 
     private fun hasTelephonyDevice(flag: Int) = runCatching {
         audio?.getDevices(flag)?.any { it.type == AudioDeviceInfo.TYPE_TELEPHONY }
@@ -1112,10 +1128,25 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 exitProcess(3)
             }
             log("Ready, sdk=${Build.VERSION.SDK_INT}, intercept=${server.canIntercept()}")
+            acceptLoop(listener, server)
+        }
+
+        /** Runs the same authenticated server inside the app process on Karexi firmware, where the app is privileged. */
+        internal fun serveInProcess(app: Context, port: Int, token: ByteArray): ServerSocket {
+            AudioProcessContext.attachApp(app)
+            val server = CallAudioServer(token, inProcess = true)
+            val listener = ServerSocket(port, 4, InetAddress.getLoopbackAddress())
+            thread(name = "ezcall-firmware-audio", isDaemon = true) { acceptLoop(listener, server) }
+            log("Firmware server ready, intercept=${server.canIntercept()}")
+            return listener
+        }
+
+        private fun acceptLoop(listener: ServerSocket, server: CallAudioServer) {
             while (true) {
                 val socket = try {
                     listener.accept()
                 } catch (_: IOException) {
+                    if (listener.isClosed) return
                     continue
                 }
                 if (server.clients.incrementAndGet() > 4) {
@@ -1183,6 +1214,10 @@ private object AudioProcessContext {
     private val identityPackage = if (uid == 0) "root" else "com.android.shell"
     lateinit var context: Context
         private set
+
+    fun attachApp(app: Context) {
+        context = app
+    }
 
     fun install() {
         val threadClass = Class.forName("android.app.ActivityThread")
