@@ -46,7 +46,7 @@ final class PairingUITests: XCTestCase {
         if accessibilityText {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         }
-        if let pairingCode { app.launchEnvironment["EZCALL_UI_TEST_PAIR_CODE"] = pairingCode }
+        if let pairingCode { app.launchArguments += ["-ezcall.uiTestPairCode", pairingCode] }
         app.launch()
         return app
     }

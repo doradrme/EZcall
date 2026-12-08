@@ -1344,13 +1344,6 @@ private struct PairView: View {
                 }
             }
         }
-        #if DEBUG && targetEnvironment(simulator)
-        .task {
-            if let code = ProcessInfo.processInfo.environment["EZCALL_UI_TEST_PAIR_CODE"] {
-                _ = relay.pair(with: code)
-            }
-        }
-        #endif
     }
 
     private func step(_ symbol: String, _ text: LocalizedStringKey) -> some View {
@@ -1370,7 +1363,7 @@ private struct PairView: View {
             VStack(spacing: 8) {
                 if #available(iOS 18, *), relay.awaitingAccessorySetup {
                     ProminentButton(title: "Choose Android in Bluetooth", action: relay.chooseBluetoothAccessory)
-                        .disabled(relay.choosingBluetoothAccessory)
+                        .disabled(!relay.accessorySessionReady || relay.choosingBluetoothAccessory)
                     Button("Connect Without Accessory Setup", action: relay.continueWithoutAccessorySetup)
                         .frame(minHeight: 44)
                         .disabled(relay.choosingBluetoothAccessory)

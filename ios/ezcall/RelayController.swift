@@ -661,8 +661,10 @@ final class RelayController: NSObject, ObservableObject {
     private var pairing: PairingRecord?
     private var pendingSecret: Data?
     @Published private(set) var awaitingAccessorySetup = false
+    @Published private(set) var accessorySessionReady = false
     @Published private(set) var choosingBluetoothAccessory = false
     private var accessorySession: AnyObject?
+    private var accessorySessionID: UUID?
     private var accessoryPickerRequest: UUID?
     private var pickerAccessoryID: UUID?
     private var pickerAccessoryAuthorized = false
@@ -814,6 +816,11 @@ final class RelayController: NSObject, ObservableObject {
         initialized = true
         calls.relay = self
         restoreVault()
+        #if DEBUG && targetEnvironment(simulator)
+        if let code = UserDefaults.standard.string(forKey: "ezcall.uiTestPairCode") {
+            _ = pair(with: code)
+        }
+        #endif
         #if !DEBUG
         let registry = PKPushRegistry(queue: .main)
         registry.delegate = self
@@ -1037,6 +1044,7 @@ final class RelayController: NSObject, ObservableObject {
         }
         if #available(iOS 18, *) {
             awaitingAccessorySetup = true
+            activateAccessorySession()
         } else {
             prepareBluetooth()
         }
@@ -2618,44 +2626,31 @@ final class RelayController: NSObject, ObservableObject {
 
     func continueWithoutAccessorySetup() {
         guard isPairing, awaitingAccessorySetup, !choosingBluetoothAccessory else { return }
+        endAccessoryPicker()
         awaitingAccessorySetup = false
         feedback = nil
         prepareBluetooth()
     }
 
     @available(iOS 18, *)
-    func chooseBluetoothAccessory() {
-        guard isPairing, awaitingAccessorySetup, !choosingBluetoothAccessory,
-              let image = UIImage(named: "CallProviderIcon") else { return }
+    private func activateAccessorySession() {
+        stopBluetooth()
+        manager?.delegate = nil
+        manager = nil
+        restoredPeripheral = nil
         let session = ASAccessorySession()
         let request = UUID()
         accessorySession = session
-        accessoryPickerRequest = request
-        choosingBluetoothAccessory = true
-        feedback = nil
-        session.activate(on: .main) { [weak self, weak session] event in
+        accessorySessionID = request
+        session.activate(on: .main) { [weak self] event in
             MainActor.assumeIsolated {
-                guard let self, let session, self.accessoryPickerRequest == request else { return }
+                guard let self, self.accessorySessionID == request,
+                      let session = self.accessorySession as? ASAccessorySession else { return }
                 switch event.eventType {
                 case .activated:
-                    let descriptor = ASDiscoveryDescriptor()
-                    descriptor.bluetoothServiceUUID = self.service
-                    descriptor.bluetoothServiceDataBlob = Data("EZ".utf8)
-                    descriptor.bluetoothServiceDataMask = Data([0xff, 0xff])
-                    let item = ASPickerDisplayItem(name: ezText("Android"), productImage: image, descriptor: descriptor)
-                    session.showPicker(for: [item]) { [weak self] error in
-                        let errorCode = (error as? ASError)?.code
-                        guard error != nil else { return }
-                        Task { @MainActor in
-                            guard let self, self.accessoryPickerRequest == request else { return }
-                            self.endAccessoryPicker()
-                            if errorCode != .userCancelled {
-                                self.feedback = "Couldn’t open Android’s Bluetooth service."
-                            }
-                        }
-                    }
+                    self.accessorySessionReady = true
                 case .accessoryAdded, .accessoryChanged:
-                    if let accessory = event.accessory, let id = accessory.bluetoothIdentifier,
+                    if self.choosingBluetoothAccessory, let accessory = event.accessory, let id = accessory.bluetoothIdentifier,
                        event.eventType == .accessoryAdded || id == self.pickerAccessoryID {
                         self.pickerAccessoryID = id
                         self.pickerAccessoryAuthorized = accessory.state == .authorized
@@ -2665,8 +2660,10 @@ final class RelayController: NSObject, ObservableObject {
                     let authorized = self.pickerAccessoryAuthorized || session.accessories.contains {
                         id != nil && $0.bluetoothIdentifier == id && $0.state == .authorized
                     }
+                    self.resetAccessorySelection()
+                    guard authorized, let id else { return }
+                    self.logger.notice("Android accessory authorized by iOS")
                     self.endAccessoryPicker()
-                    guard authorized else { return }
                     self.pairingAccessoryID = id
                     self.awaitingAccessorySetup = false
                     self.prepareBluetooth()
@@ -2679,11 +2676,46 @@ final class RelayController: NSObject, ObservableObject {
         }
     }
 
-    private func endAccessoryPicker() {
+    @available(iOS 18, *)
+    func chooseBluetoothAccessory() {
+        guard isPairing, awaitingAccessorySetup, accessorySessionReady, !choosingBluetoothAccessory,
+              let session = accessorySession as? ASAccessorySession,
+              let image = UIImage(named: "CallProviderIcon") else { return }
+        let request = UUID()
+        accessoryPickerRequest = request
+        choosingBluetoothAccessory = true
+        feedback = nil
+        let descriptor = ASDiscoveryDescriptor()
+        descriptor.bluetoothServiceUUID = service
+        descriptor.bluetoothServiceDataBlob = Data("EZ".utf8)
+        descriptor.bluetoothServiceDataMask = Data([0xff, 0xff])
+        let item = ASPickerDisplayItem(name: ezText("Android"), productImage: image, descriptor: descriptor)
+        session.showPicker(for: [item]) { [weak self] error in
+            guard let error else { return }
+            let cancelled = (error as? ASError)?.code == .userCancelled
+            let detail = error as NSError
+            Task { @MainActor in
+                guard let self, self.accessoryPickerRequest == request else { return }
+                self.resetAccessorySelection()
+                if !cancelled {
+                    self.logger.warning("Bluetooth accessory picker error: \(detail.domain, privacy: .public) \(detail.code, privacy: .public)")
+                    self.feedback = "Couldn’t open Android’s Bluetooth service."
+                }
+            }
+        }
+    }
+
+    private func resetAccessorySelection() {
         accessoryPickerRequest = nil
         choosingBluetoothAccessory = false
         pickerAccessoryID = nil
         pickerAccessoryAuthorized = false
+    }
+
+    private func endAccessoryPicker() {
+        resetAccessorySelection()
+        accessorySessionReady = false
+        accessorySessionID = nil
         if #available(iOS 18, *), let session = accessorySession as? ASAccessorySession {
             accessorySession = nil
             session.invalidate()
@@ -3011,7 +3043,9 @@ final class RelayController: NSObject, ObservableObject {
         if isPairing, rejectDuringPairing, pairingAccessoryID != nil {
             pairingAccessoryID = nil
             awaitingAccessorySetup = true
-            stopBluetooth()
+            if #available(iOS 18, *) {
+                activateAccessorySession()
+            }
             status = .waiting
             return
         }
