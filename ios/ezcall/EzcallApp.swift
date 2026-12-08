@@ -1363,10 +1363,8 @@ private struct PairView: View {
             VStack(spacing: 8) {
                 if #available(iOS 18, *), relay.awaitingAccessorySetup {
                     ProminentButton(title: "Choose Android in Bluetooth", action: relay.chooseBluetoothAccessory)
-                        .accessibilityIdentifier("pairing.choose-accessory")
                         .disabled(!relay.accessorySessionReady || relay.choosingBluetoothAccessory)
                     Button("Connect Without Accessory Setup", action: relay.continueWithoutAccessorySetup)
-                        .accessibilityIdentifier("pairing.connect-without-accessory")
                         .frame(minHeight: 44)
                         .disabled(relay.choosingBluetoothAccessory)
                 } else {

@@ -670,6 +670,7 @@ final class RelayController: NSObject, ObservableObject {
     private var pickerAccessoryAuthorized = false
     private var pairingAccessoryID: UUID?
     private var rejectedAccessories = Set<UUID>()
+    private var accessoryConnectDeadline: Timer?
     private var namedContacts = [String: String]()
     private var manager: CBCentralManager?
     private var peripheral: CBPeripheral?
@@ -817,11 +818,6 @@ final class RelayController: NSObject, ObservableObject {
         initialized = true
         calls.relay = self
         restoreVault()
-        #if DEBUG && targetEnvironment(simulator)
-        if let code = UserDefaults.standard.string(forKey: "ezcall.uiTestPairCode") {
-            _ = beginPairing(with: code)
-        }
-        #endif
         #if !DEBUG
         let registry = PKPushRegistry(queue: .main)
         registry.delegate = self
@@ -1027,10 +1023,6 @@ final class RelayController: NSObject, ObservableObject {
 
     func pair(with code: String) -> Bool {
         guard vaultRead else { return false }
-        return beginPairing(with: code)
-    }
-
-    private func beginPairing(with code: String) -> Bool {
         guard !isPaired, !isPairing else { return false }
         guard let secret = RelayWire.pairingSecret(code) else {
             feedback = "That code does not belong to ezcall."
@@ -1058,6 +1050,8 @@ final class RelayController: NSObject, ObservableObject {
     func cancelPairing() {
         guard isPairing else { return }
         endAccessoryPicker()
+        accessoryConnectDeadline?.invalidate()
+        accessoryConnectDeadline = nil
         awaitingAccessorySetup = false
         pairingAccessoryID = nil
         pendingPairDeadline?.invalidate()
@@ -2697,6 +2691,10 @@ final class RelayController: NSObject, ObservableObject {
             feedback = nil
             logger.notice("Using the Android accessory already authorized by iOS")
             prepareBluetooth()
+            accessoryConnectDeadline = after(10) { relay in
+                guard relay.isPairing, relay.pairingAccessoryID == id, relay.peripheral?.state != .connected else { return }
+                relay.retryAccessorySetup(for: id)
+            }
             return
         }
         let request = UUID()
@@ -2728,6 +2726,17 @@ final class RelayController: NSObject, ObservableObject {
         choosingBluetoothAccessory = false
         pickerAccessoryID = nil
         pickerAccessoryAuthorized = false
+    }
+
+    private func retryAccessorySetup(for id: UUID) {
+        accessoryConnectDeadline?.invalidate()
+        accessoryConnectDeadline = nil
+        rejectedAccessories.insert(id)
+        pairingAccessoryID = nil
+        awaitingAccessorySetup = true
+        status = .waiting
+        feedback = "Couldn’t open Android’s Bluetooth service."
+        if #available(iOS 18, *) { activateAccessorySession() }
     }
 
     private func endAccessoryPicker() {
@@ -3059,13 +3068,7 @@ final class RelayController: NSObject, ObservableObject {
         guard let peripheral, !cancellingConnection else { return }
         recordDiagnostic(.linkReset)
         if isPairing, rejectDuringPairing, let pairingAccessoryID {
-            rejectedAccessories.insert(pairingAccessoryID)
-            self.pairingAccessoryID = nil
-            awaitingAccessorySetup = true
-            if #available(iOS 18, *) {
-                activateAccessorySession()
-            }
-            status = .waiting
+            retryAccessorySetup(for: pairingAccessoryID)
             return
         }
         if (isPairing && rejectDuringPairing) || (isPaired && handshake != .authenticated) {
@@ -3389,6 +3392,8 @@ final class RelayController: NSObject, ObservableObject {
             isPairing = false
             pendingSecret = nil
             pairingAccessoryID = nil
+            accessoryConnectDeadline?.invalidate()
+            accessoryConnectDeadline = nil
             pendingPairDeadline?.invalidate()
             rejected.removeAll()
             data.callsViewedAt = .now
