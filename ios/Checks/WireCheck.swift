@@ -48,6 +48,15 @@ struct WireCheck {
         let raw = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
         let vector = try JSONDecoder().decode(Vector.self, from: raw)
         guard let secret = RelayWire.pairingSecret(vector.qr) else { throw CheckFailure.invalidFixture }
+        let peer = UUID()
+        let legacy = try JSONSerialization.data(withJSONObject: [
+            "secret": secret.base64EncodedString(),
+            "cacheKey": secret.base64EncodedString(),
+            "peripheralID": peer.uuidString
+        ])
+        let saved = try JSONDecoder().decode(PairingRecord.self, from: legacy)
+        try check(saved.peripheralID == peer && saved.accessoryRegistered == nil,
+                  "Existing links do not request an accessory bond")
         let client = try P256.KeyAgreement.PrivateKey(rawRepresentation: hex(vector.clientPrivate))
         let request = Data([1]) + client.publicKey.x963Representation
         try check(request == hex(vector.clientHello), "SEC1 client hellos match")

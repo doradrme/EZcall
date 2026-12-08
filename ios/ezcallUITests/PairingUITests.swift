@@ -31,11 +31,11 @@ final class PairingUITests: XCTestCase {
         guard #available(iOS 18, *) else { throw XCTSkip("AccessorySetupKit requires iOS 18") }
         let code = "xcall:v1:" + String(repeating: "A", count: 43)
         let app = launch(language: "en", pairingCode: code)
-        XCTAssertTrue(app.buttons["Choose Android in Bluetooth"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["Connect Without Accessory Setup"].exists)
+        XCTAssertTrue(app.buttons["pairing.choose-accessory"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["pairing.connect-without-accessory"].exists)
         app.buttons["Cancel"].tap()
         XCTAssertTrue(app.buttons["Scan QR Code"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Choose Android in Bluetooth"].exists)
+        XCTAssertFalse(app.buttons["pairing.choose-accessory"].exists)
     }
 
     @MainActor

@@ -669,6 +669,7 @@ final class RelayController: NSObject, ObservableObject {
     private var pickerAccessoryID: UUID?
     private var pickerAccessoryAuthorized = false
     private var pairingAccessoryID: UUID?
+    private var rejectedAccessories = Set<UUID>()
     private var namedContacts = [String: String]()
     private var manager: CBCentralManager?
     private var peripheral: CBPeripheral?
@@ -818,7 +819,7 @@ final class RelayController: NSObject, ObservableObject {
         restoreVault()
         #if DEBUG && targetEnvironment(simulator)
         if let code = UserDefaults.standard.string(forKey: "ezcall.uiTestPairCode") {
-            _ = pair(with: code)
+            _ = beginPairing(with: code)
         }
         #endif
         #if !DEBUG
@@ -1025,9 +1026,11 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     func pair(with code: String) -> Bool {
-        guard vaultRead else {
-            return false
-        }
+        guard vaultRead else { return false }
+        return beginPairing(with: code)
+    }
+
+    private func beginPairing(with code: String) -> Bool {
         guard !isPaired, !isPairing else { return false }
         guard let secret = RelayWire.pairingSecret(code) else {
             feedback = "That code does not belong to ezcall."
@@ -1044,6 +1047,7 @@ final class RelayController: NSObject, ObservableObject {
         }
         if #available(iOS 18, *) {
             awaitingAccessorySetup = true
+            rejectedAccessories.removeAll()
             activateAccessorySession()
         } else {
             prepareBluetooth()
@@ -2681,6 +2685,20 @@ final class RelayController: NSObject, ObservableObject {
         guard isPairing, awaitingAccessorySetup, accessorySessionReady, !choosingBluetoothAccessory,
               let session = accessorySession as? ASAccessorySession,
               let image = UIImage(named: "CallProviderIcon") else { return }
+        let known = session.accessories.compactMap { accessory -> UUID? in
+            guard accessory.state == .authorized, let id = accessory.bluetoothIdentifier,
+                  !rejectedAccessories.contains(id) else { return nil }
+            return id
+        }
+        if known.count == 1, let id = known.first {
+            endAccessoryPicker()
+            pairingAccessoryID = id
+            awaitingAccessorySetup = false
+            feedback = nil
+            logger.notice("Using the Android accessory already authorized by iOS")
+            prepareBluetooth()
+            return
+        }
         let request = UUID()
         accessoryPickerRequest = request
         choosingBluetoothAccessory = true
@@ -3040,8 +3058,9 @@ final class RelayController: NSObject, ObservableObject {
         feedback = reason
         guard let peripheral, !cancellingConnection else { return }
         recordDiagnostic(.linkReset)
-        if isPairing, rejectDuringPairing, pairingAccessoryID != nil {
-            pairingAccessoryID = nil
+        if isPairing, rejectDuringPairing, let pairingAccessoryID {
+            rejectedAccessories.insert(pairingAccessoryID)
+            self.pairingAccessoryID = nil
             awaitingAccessorySetup = true
             if #available(iOS 18, *) {
                 activateAccessorySession()
@@ -3348,7 +3367,10 @@ final class RelayController: NSObject, ObservableObject {
     private func sendReady(used: Data, next: Data) {
         guard vaultRead, let peripheral else { return }
         let cacheKey = pairing?.cacheKey ?? SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
-        let record = PairingRecord(secret: used, next: next, cacheKey: cacheKey, peripheralID: peripheral.identifier)
+        let isAccessory = pairingAccessoryID == peripheral.identifier ||
+            (pairing?.peripheralID == peripheral.identifier && pairing?.accessoryRegistered == true)
+        let record = PairingRecord(secret: used, next: next, cacheKey: cacheKey, peripheralID: peripheral.identifier,
+                                   accessoryRegistered: isAccessory ? true : nil)
         do {
             try LocalVault.savePairing(record)
         } catch {
@@ -3379,6 +3401,7 @@ final class RelayController: NSObject, ObservableObject {
         var ready = RelayWire.readyCapabilities
         ready["rekey"] = "1"
         ready["device_name"] = UIDevice.current.model
+        if isAccessory { ready["accessory_bond"] = "1" }
         send(ready)
     }
 

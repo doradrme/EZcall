@@ -99,6 +99,7 @@ internal class Peripheral(
     private var clearingBulk = false
     private var openedAt = 0L
     private val peers = linkedMapOf<BluetoothDevice, Peer>()
+    private val accessoryBondAttempts = mutableSetOf<String>()
     private val cocRetryAfter = mutableMapOf<String, Long>()
     private val disconnecting = mutableMapOf<BluetoothDevice, Peer>()
     @Volatile private var outstanding: Transmission? = null
@@ -827,6 +828,18 @@ internal class Peripheral(
                 }
             }
             check(sendTo(credential.id, JSONObject().put("type", "ready")))
+            if (message.optString("accessory_bond") == "1") {
+                handler.postDelayed({
+                    if (peers[connection.device] === connection && connection.ready && !connection.closing && !audioActive) {
+                        runCatching {
+                            if (connection.device.bondState == BluetoothDevice.BOND_NONE &&
+                                accessoryBondAttempts.add(credential.id)) {
+                                trace("Accessory BLE bond requested: ${connection.device.createBond()}")
+                            }
+                        }.onFailure { trace("Accessory BLE bond request failed: ${it.javaClass.simpleName}") }
+                    }
+                }, 1_000)
+            }
             if (CallAudio.Setup.mediaPreference(appContext) != CallMediaPreference.WIFI) offerCoC(connection)
             return
         }
