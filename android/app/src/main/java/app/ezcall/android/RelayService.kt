@@ -1957,7 +1957,10 @@ internal class RelayService : Service() {
         val preference = CallAudio.Setup.mediaPreference(this)
         if (preference != CallMediaPreference.WIFI) channel.offerCoC()
         val pinned = pinnedMedia?.takeIf { it.first == id }?.second
-        val media = chooseMedia(channel, preference, pinned)
+        val peer = channel.audioLink()?.takeIf { owner.owns(id, it.id) }
+        val allowHybridRecovery = peer != null && channel.supportsAudioRouteV2() && canRetryAudio(id)
+        val media = CoCGattRecovery.selectForAttempt(preference, pinned, channel.coCReady(),
+            mediaPayloadLimit(channel, CallMedia.GATT), wifiMediaSupported(channel), allowHybridRecovery)
         val payloadLimit = mediaPayloadLimit(channel, media)
         if (media == null || payloadLimit == 0) {
             if (canRetryAudio(id)) {
@@ -1968,6 +1971,7 @@ internal class RelayService : Service() {
             }
             return
         }
+        if (pinned == CallMedia.COC && media == CallMedia.GATT && peer != null) recordGattRecovery(id, peer)
         pinnedMedia = id to media
         channel.selectMedia(media)
         val trial = RelayState.realAudioTest.bind(id)
@@ -2005,8 +2009,8 @@ internal class RelayService : Service() {
     private fun wifiMediaSupported(channel: Peripheral) =
         channel.supportsPinnedMedia() && channel.supportsAudioRouteV2() && channel.supportsLanAudio()
 
-    private fun chooseMedia(channel: Peripheral, preference: CallMediaPreference, pinned: CallMedia? = null) =
-        preference.select(channel.coCReady(), channel.audioReady(), wifiMediaSupported(channel), pinned)
+    private fun chooseMedia(channel: Peripheral, preference: CallMediaPreference) =
+        preference.select(channel.coCReady(), channel.audioReady(), wifiMediaSupported(channel))
 
     private fun mediaPayloadLimit(channel: Peripheral?, media: CallMedia?) = when {
         channel == null -> 0
@@ -2024,6 +2028,19 @@ internal class RelayService : Service() {
         companion object {
             fun allowed(preference: CallMediaPreference, gattPayloadLimit: Int, sessionAware: Boolean) =
                 preference == CallMediaPreference.HYBRID && gattPayloadLimit > 0 && sessionAware
+
+            fun selectForAttempt(preference: CallMediaPreference, pinned: CallMedia?, coc: Boolean,
+                                 gattPayloadLimit: Int, wifi: Boolean, allowHybridRecovery: Boolean): CallMedia? {
+                if (pinned == CallMedia.COC && !coc && allowed(preference, gattPayloadLimit, allowHybridRecovery)) {
+                    return CallMedia.GATT
+                }
+                val compatiblePin = when (preference) {
+                    CallMediaPreference.HYBRID -> pinned?.takeUnless { it == CallMedia.WIFI }
+                    CallMediaPreference.COC -> pinned?.takeIf { it == CallMedia.COC }
+                    CallMediaPreference.WIFI -> pinned?.takeIf { it == CallMedia.WIFI }
+                }
+                return preference.select(coc, gattPayloadLimit > 0, wifi, compatiblePin)
+            }
         }
     }
 
@@ -2040,15 +2057,19 @@ internal class RelayService : Service() {
         val reason = getString(R.string.s_audio_coc_unavailable)
         if (canRetryAudio(id) && CoCGattRecovery.allowed(CallAudio.Setup.mediaPreference(this),
                 mediaPayloadLimit(channel, CallMedia.GATT), sessionAware = audioRouteV2)) {
-            cocRecovery = CoCGattRecovery(id, peer, audioAttempt, SystemClock.elapsedRealtime() + COC_RECOVERY_TIMEOUT_MS)
+            recordGattRecovery(id, peer)
             pinnedMedia = id to CallMedia.GATT
-            ConnectionJournal.record(this, ConnectionJournal.Code.AUDIO_TRANSPORT,
-                "path=bluetooth, media=gatt, fallback=true, stage=fallback_started, attempt=$audioAttempt")
             stopAudio()
         } else {
             audioRetryBudget.stop(id)
             stopAudio(reason = reason)
         }
+    }
+
+    private fun recordGattRecovery(id: String, peer: ReceiverLink) {
+        cocRecovery = CoCGattRecovery(id, peer, audioAttempt, SystemClock.elapsedRealtime() + COC_RECOVERY_TIMEOUT_MS)
+        ConnectionJournal.record(this, ConnectionJournal.Code.AUDIO_TRANSPORT,
+            "path=bluetooth, media=gatt, fallback=true, stage=fallback_started, attempt=$audioAttempt")
     }
 
     private fun audioMediaStillAvailable(id: String): Boolean {

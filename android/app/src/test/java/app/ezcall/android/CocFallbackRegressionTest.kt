@@ -48,6 +48,27 @@ class CocFallbackRegressionTest {
         }
     }
 
+    @Test fun reconnectCanDowngradeAnOldCoCPinWhenGattReturnsFirst() {
+        val select = RelayService.CoCGattRecovery.Companion::selectForAttempt
+        val hybrid = CallMediaPreference.HYBRID
+        assertEquals(CallMedia.COC, select(hybrid, CallMedia.COC, false, 0, false, true))
+        val resumed = select(hybrid, CallMedia.COC, false, 96, false, true)
+        assertEquals(CallMedia.GATT, resumed)
+        assertEquals(CallMedia.GATT, select(hybrid, resumed, true, 96, false, true))
+        assertEquals(CallMedia.COC, select(hybrid, CallMedia.COC, true, 96, false, true))
+    }
+
+    @Test fun aCoCCloseDuringStreamTeardownCanDowngradeAtTheNextAttempt() {
+        val select = RelayService.CoCGattRecovery.Companion::selectForAttempt
+        val hybrid = CallMediaPreference.HYBRID
+        val stopping = select(hybrid, null, true, 96, false, true)
+        assertEquals(CallMedia.COC, stopping)
+        assertEquals(CallMedia.GATT, select(hybrid, stopping, false, 96, false, true))
+        assertEquals(CallMedia.COC, select(hybrid, stopping, false, 96, false, false))
+        assertEquals(CallMedia.COC, select(CallMediaPreference.COC, stopping, false, 96, true, true))
+        assertEquals(CallMedia.WIFI, select(CallMediaPreference.WIFI, stopping, false, 96, true, true))
+    }
+
     @Test fun coCBindingMatchesIosAndSeparatesTheTwoRoles() {
         val token = ByteArray(16) { it.toByte() }
         fun expected(hex: String) = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
