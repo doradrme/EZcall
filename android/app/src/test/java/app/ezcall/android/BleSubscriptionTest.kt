@@ -7,6 +7,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BleSubscriptionTest {
+    @Test fun missingAdvertisementCallbackRetriesBeforeRestartingGatt() {
+        assertTrue(restartGattOnDiscoveryTimeout(serviceAdded = false, hasPeers = false, advertisingRetried = false))
+        assertFalse(restartGattOnDiscoveryTimeout(serviceAdded = true, hasPeers = false, advertisingRetried = false))
+        assertTrue(restartGattOnDiscoveryTimeout(serviceAdded = true, hasPeers = false, advertisingRetried = true))
+        assertFalse(restartGattOnDiscoveryTimeout(serviceAdded = true, hasPeers = true, advertisingRetried = true))
+    }
+
     @Test fun affectedA17FirmwareKeepsBleDiscoveryDuringCallAudio() {
         assertFalse(pauseBleDiscoveryForAudio("SM-A175F", "A175FXXU7DZJ7"))
         assertTrue(pauseBleDiscoveryForAudio("SM-A175F", "A175FXXU8"))

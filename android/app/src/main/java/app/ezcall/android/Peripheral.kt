@@ -38,6 +38,9 @@ internal fun initialLinkMtu(negotiated: Int?, saved: Int?, carried: Boolean) =
 internal fun bleAudioAvailable(subscribed: Boolean, mtu: Int) =
     subscribed && Wire.AudioSeal.gattPayload(mtu) > Wire.AudioSeal.OVERHEAD
 
+internal fun restartGattOnDiscoveryTimeout(serviceAdded: Boolean, hasPeers: Boolean, advertisingRetried: Boolean) =
+    !serviceAdded || (!hasPeers && advertisingRetried)
+
 // shortcut: keep discovery running on the tested A17 firmware until call-start stability is verified elsewhere.
 internal fun pauseBleDiscoveryForAudio(model: String, build: String) =
     model != "SM-A175F" || build != "A175FXXU7DZJ7"
@@ -87,6 +90,7 @@ internal class Peripheral(
     private var server: BluetoothGattServer? = null
     private var serviceAdded = false
     private var advertisement: AdvertiseCallback? = null
+    private var retriedAdvertisingTimeout = false
     private var clearingBulk = false
     private var openedAt = 0L
     private val peers = linkedMapOf<BluetoothDevice, Peer>()
@@ -102,9 +106,11 @@ internal class Peripheral(
         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "${context.packageName}:call-audio")
     private val discoveryDeadline = Runnable {
         if (server != null) {
-            if (!serviceAdded || peers.isEmpty()) {
+            if (restartGattOnDiscoveryTimeout(serviceAdded, peers.isNotEmpty(), retriedAdvertisingTimeout)) {
+                ConnectionCheck.signal(if (serviceAdded) LinkStage.DISCOVERY else LinkStage.SERVICES, LinkIssue.TIMEOUT)
                 onError("Retrying Bluetooth discovery.")
             } else {
+                retriedAdvertisingTimeout = true
                 stopAdvertising()
                 advertise()
             }
@@ -221,7 +227,10 @@ internal class Peripheral(
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     serviceAdded = true
                     advertise()
-                } else onError("The Bluetooth service did not open.")
+                } else {
+                    ConnectionCheck.signal(LinkStage.SERVICES, LinkIssue.SERVICES_FAILED, status)
+                    onError("The Bluetooth service did not open.")
+                }
             }
         }
 
@@ -924,6 +933,7 @@ internal class Peripheral(
                 handler.post {
                     if (advertisement !== this) return@post
                     handler.removeCallbacks(discoveryDeadline)
+                    retriedAdvertisingTimeout = false
                     onAdvertising()
                     if (peers.isEmpty()) ConnectionCheck.signal(LinkStage.DISCOVERY)
                 }

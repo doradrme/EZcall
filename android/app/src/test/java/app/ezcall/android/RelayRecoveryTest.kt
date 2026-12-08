@@ -113,16 +113,30 @@ class RelayRecoveryTest {
         assertEquals(listOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 30_000L, 30_000L, 30_000L), delays)
     }
 
-    @Test fun audioRecoveryStopsAfterTwoRetriesAndAWorkingRouteResetsTheBudget() {
+    @Test fun routesThatActivateButFailBeforeStableAudioStillExhaustTheBudget() {
         val budget = RelayService.AudioRetryBudget(maxRetries = 2)
         assertTrue(budget.reserve("call"))
-        budget.routeActive("call")
+        budget.routeActive("call", stableAt = 2_000)
+        budget.downlink("call", now = 1_999)
         assertTrue(budget.reserve("call"))
-        assertTrue(budget.reserve("call"))
+        budget.routeActive("call", stableAt = 4_000)
         assertFalse(budget.reserve("call"))
-        budget.routeActive("call")
+        budget.routeActive("call", stableAt = 6_000)
+        budget.downlink("call", now = 6_000)
         assertFalse(budget.start("call"))
         assertTrue(budget.start("next-call"))
         assertTrue(budget.reserve("next-call"))
+    }
+
+    @Test fun stableDownlinkAllowsRecoveryAgainAndHandsetFallbackStopsAutomaticRetries() {
+        val budget = RelayService.AudioRetryBudget(maxRetries = 1)
+        assertTrue(budget.reserve("call"))
+        budget.routeActive("call", stableAt = 2_000)
+        budget.downlink("call", now = 2_000)
+        assertTrue(budget.reserve("call"))
+        budget.stop("call")
+        assertFalse(budget.start("call"))
+        budget.reset()
+        assertTrue(budget.start("call"))
     }
 }

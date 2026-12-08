@@ -11,6 +11,7 @@ internal object UplinkHealth {
 
     private const val PREFS = "call_audio"
     private const val LAST_ROUTE = "last_automatic_route"
+    private const val FAILED_ROUTE = "failed_automatic_route"
 
     fun result(wire: Int) = if (wire == AudioBridge.CHECK_REACHED) Result.REACHED else Result.UNKNOWN
 
@@ -23,32 +24,60 @@ internal object UplinkHealth {
     }
 
     fun saveHeard(context: Context, mode: RealCallAudioTest.Mode, result: RealCallAudioTest.Result) {
-        prefs(context).edit().putString(heardKey(mode), "${Build.FINGERPRINT}|${result.name}").apply()
+        val normal = mode == RealCallAudioTest.Mode.NORMAL
+        val preferences = prefs(context)
+        val edit = preferences.edit().putString(heardKey(mode), "${Build.FINGERPRINT}|${result.name}")
+        if (result == RealCallAudioTest.Result.BOTH && readRoute(context, FAILED_ROUTE) == normal) {
+            edit.remove(FAILED_ROUTE)
+        }
+        edit.apply()
     }
 
     fun confirmed(context: Context, redirect: Boolean): Boolean =
         prefs(context).getString(confirmedBuildKey(redirect), null) == Build.FINGERPRINT ||
             load(context)?.let { it.result == Result.REACHED && it.redirect == redirect } == true
 
-    fun lastAutomaticRouteIsNormal(context: Context): Boolean? =
-        when (prefs(context).getString(LAST_ROUTE, null)) {
+    fun lastAutomaticRouteIsNormal(context: Context) = readRoute(context, LAST_ROUTE)
+
+    fun preferredAutomaticRouteIsNormal(context: Context) = preferredAutomaticRoute(
+        lastAutomaticRouteIsNormal(context), readRoute(context, FAILED_ROUTE),
+        heard(context, RealCallAudioTest.Mode.NORMAL), heard(context, RealCallAudioTest.Mode.REDIRECT)
+    )
+
+    fun preferredAutomaticRoute(remembered: Boolean?, failed: Boolean?, normal: RealCallAudioTest.Result?,
+                                redirect: RealCallAudioTest.Result?): Boolean? {
+        if (failed != null) return !failed
+        val normalVerified = normal == RealCallAudioTest.Result.BOTH
+        val redirectVerified = redirect == RealCallAudioTest.Result.BOTH
+        return if (normalVerified != redirectVerified) normalVerified else remembered
+    }
+
+    private fun readRoute(context: Context, key: String): Boolean? =
+        when (prefs(context).getString(key, null)) {
             "${Build.FINGERPRINT}|normal" -> true
             "${Build.FINGERPRINT}|redirect" -> false
             else -> null
         }
 
     fun rememberAutomaticRoute(context: Context, normal: Boolean) {
-        val route = if (normal) "normal" else "redirect"
-        val saved = "${Build.FINGERPRINT}|$route"
+        val saved = routeRecord(normal)
         val preferences = prefs(context)
-        if (preferences.getString(LAST_ROUTE, null) != saved) {
-            preferences.edit().putString(LAST_ROUTE, saved).apply()
+        val recovered = readRoute(context, FAILED_ROUTE) == normal
+        if (recovered || preferences.getString(LAST_ROUTE, null) != saved) {
+            val edit = preferences.edit().putString(LAST_ROUTE, saved)
+            if (recovered) edit.remove(FAILED_ROUTE)
+            edit.apply()
         }
     }
 
-    fun forgetFailedAutomaticRoute(context: Context, normal: Boolean) {
-        if (lastAutomaticRouteIsNormal(context) == normal) prefs(context).edit().remove(LAST_ROUTE).apply()
+    fun recordFailedAutomaticRoute(context: Context, normal: Boolean, hasAlternate: Boolean) {
+        val edit = prefs(context).edit()
+        if (lastAutomaticRouteIsNormal(context) == normal) edit.remove(LAST_ROUTE)
+        if (hasAlternate) edit.putString(FAILED_ROUTE, routeRecord(normal)) else edit.remove(FAILED_ROUTE)
+        edit.apply()
     }
+
+    private fun routeRecord(normal: Boolean) = "${Build.FINGERPRINT}|${if (normal) "normal" else "redirect"}"
 
     /** Saves the latest check and keeps past confirmations even when this check is undecided. */
     fun save(context: Context, wire: Int, mode: Int): Result {
