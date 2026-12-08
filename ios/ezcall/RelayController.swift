@@ -735,6 +735,8 @@ final class RelayController: NSObject, ObservableObject {
     private var audioWriteTimer: Task<Void, Never>?
     private var audioStreamID = UUID()
     private var audioActivation = UUID()
+    private var microphoneReadiness = MicrophoneReadiness()
+    private var microphoneInputTimeout: Task<Void, Never>?
     private var callAudioEngineRunning = false
     private var audioSession: Int?
     private var latestAudioSession = 0
@@ -2351,20 +2353,25 @@ final class RelayController: NSObject, ObservableObject {
             try callAudio.start(activation: activation) { [weak self] in
                 DispatchQueue.main.async {
                     guard let self, self.audioActivation == activation, self.callAudioEngineRunning,
-                          !keepingConnection else { return }
-                    self.notifyPhoneAudio(ready: true)
+                          self.microphoneReadiness.verify(activation) else { return }
+                    self.microphoneInputTimeout?.cancel()
+                    self.microphoneInputTimeout = nil
+                    if !keepingConnection || !self.callAudioActive {
+                        if self.audioSession == nil { self.callAudioActive = true }
+                        self.notifyPhoneAudio(ready: true)
+                    }
                 }
             }
             callAudioEngineRunning = true
             callAudioActive = keepingConnection || audioSession == nil
             audioReport?.add(.engineStarted, details: ["uplink": callAudio.uplink])
-            if !keepingConnection && (audioSession != nil ? !callAudio.uplink : callAudio.uplink) {
+            if callAudio.uplink {
+                awaitMicrophoneInput(activation)
+            } else if !keepingConnection && audioSession != nil {
                 notifyPhoneAudio(ready: true)
             }
         } catch {
-            callAudioActive = false
-            lastWiFiAudioAt = nil
-            setReceivedCallTransport(nil)
+            pauseAudioEngine()
             audioReport?.add(.engineStartFailed)
             notifyPhoneAudio(ready: false)
             logger.error("Call audio engine failed: \(error.localizedDescription, privacy: .public)")
@@ -2372,7 +2379,26 @@ final class RelayController: NSObject, ObservableObject {
         }
     }
 
+    private func awaitMicrophoneInput(_ activation: UUID) {
+        let deadline = microphoneReadiness.arm(activation)
+        microphoneInputTimeout = Task { [weak self] in
+            try? await ContinuousClock().sleep(until: deadline)
+            guard !Task.isCancelled, let self, self.audioActivation == activation,
+                  self.microphoneReadiness.expire(activation) else { return }
+            self.microphoneInputTimeout = nil
+            self.callAudioActive = false
+            self.pendingAudioWrites.removeAll(keepingCapacity: true)
+            self.lastWiFiAudioAt = nil
+            self.setReceivedCallTransport(nil)
+            self.audioReport?.add(.microphoneInputTimedOut)
+            self.notifyPhoneAudio(ready: false)
+        }
+    }
+
     private func pauseAudioEngine(keepingConnection: Bool = false) {
+        microphoneInputTimeout?.cancel()
+        microphoneInputTimeout = nil
+        microphoneReadiness.cancel(keepingDeadline: keepingConnection)
         audioActivation = UUID()
         callAudioEngineRunning = false
         if !keepingConnection {

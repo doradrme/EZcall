@@ -45,7 +45,7 @@ internal class BleAudioChannel(
     private val onPacket: (BleAudioChannel, ByteArray) -> Unit,
     private val onClosed: (BleAudioChannel) -> Unit
 ) {
-    private class Packet(val bytes: ByteArray, val expires: Long)
+    private class Packet(val bytes: ByteArray, val expires: Long, val onWritten: (() -> Unit)?)
     private val queue = LinkedBlockingDeque<Packet>(3)
     private val receiveSlots = Semaphore(12)
     private val closed = AtomicBoolean()
@@ -84,6 +84,7 @@ internal class BleAudioChannel(
                                 handler.postDelayed(timeout, 500)
                                 try {
                                     output.write(packet.bytes)
+                                    if (SystemClock.elapsedRealtime() < packet.expires) packet.onWritten?.invoke()
                                 } finally {
                                     writing = null
                                     handler.removeCallbacks(timeout)
@@ -117,9 +118,9 @@ internal class BleAudioChannel(
         }
     }
 
-    fun send(bytes: ByteArray, expires: Long): Boolean {
+    fun send(bytes: ByteArray, expires: Long, onWritten: (() -> Unit)? = null): Boolean {
         if (!ready || bytes.size !in MIN_PACKET..MAX_PACKET || SystemClock.elapsedRealtime() >= expires) return false
-        val packet = Packet(frame(bytes), expires)
+        val packet = Packet(frame(bytes), expires, onWritten)
         if (!queue.offerLast(packet)) {
             queue.pollFirst()
             return queue.offerLast(packet)

@@ -68,9 +68,12 @@ class ConnectionJournalTest {
         val entries = listOf(
             Entry(5_000, Code.BLE_DROPPED, "Gatt closed by stack, status=8, screen_on=false, relay_running=true"),
             Entry(5_080, Code.BLE_LINK_ENDED, "Incoming frame failed: local-only details"),
-            Entry(5_120, Code.AUDIO_TRANSPORT, "route=normal, path=bluetooth, direction=downlink_sent, fallback=true"),
+            Entry(5_120, Code.AUDIO_TRANSPORT, "route=normal, path=bluetooth, direction=downlink_sent, " +
+                "media=coc, stage=coc_write_completed, fallback=true"),
             Entry(5_100, Code.AUDIO_GUIDED_RESULT, "route=REDIRECT, guided=true, result=RECEIVER_ONLY")
         )
+        val transportEntry = entries[2]
+        assertEquals(transportEntry, ConnectionJournal.decode(ConnectionJournal.encode(transportEntry)))
         val events = ConnectionJournal.reportEvents(entries, since = 5_000)
         assertEquals(listOf(
             mapOf("code" to "BLE_DROPPED", "elapsed_ms" to 0L, "reason" to "stack_disconnected",

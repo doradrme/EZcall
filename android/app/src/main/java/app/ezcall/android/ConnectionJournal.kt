@@ -42,7 +42,11 @@ internal object ConnectionJournal {
         detail.filter { it.isLetterOrDigit() || it in " =,._:/()-" }.trim().take(limit)
 
     fun encode(entry: Entry): String {
-        val limit = if (entry.code == Code.AUDIO_EVIDENCE) AudioDiagnostics.MAX_DETAIL else 96
+        val limit = when (entry.code) {
+            Code.AUDIO_EVIDENCE -> AudioDiagnostics.MAX_DETAIL
+            Code.AUDIO_TRANSPORT -> 140
+            else -> 96
+        }
         return "${entry.at}\t${entry.code.name}\t${clean(entry.detail, limit)}"
     }
 

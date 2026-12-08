@@ -2,11 +2,52 @@ package app.ezcall.android
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CocFallbackRegressionTest {
+    @Test fun liveCoCLossOnlyAllowsGattForHybridWithUsablePayload() {
+        val allowed = RelayService.CoCGattRecovery.Companion::allowed
+        assertTrue(allowed(CallMediaPreference.HYBRID, 96, true))
+        assertFalse(allowed(CallMediaPreference.HYBRID, 96, false))
+        assertFalse(allowed(CallMediaPreference.HYBRID, 0, true))
+        assertFalse(allowed(CallMediaPreference.COC, 96, true))
+        assertFalse(allowed(CallMediaPreference.WIFI, 96, true))
+    }
+
+    @Test fun fallbackOnlyStartsFromTheStoppedAttemptOnTheSameAuthenticatedLink() {
+        val peer = ReceiverLink("receiver")
+        val recovery = RelayService.CoCGattRecovery("call", peer, sourceAttempt = 12, deadline = 100L)
+        assertTrue(recovery.canStart(peer, stoppedAttempt = 12, now = 99L))
+        assertFalse(recovery.canStart(peer, stoppedAttempt = 13, now = 99L))
+        assertFalse(recovery.canStart(peer, stoppedAttempt = 12, now = 100L))
+        assertFalse(recovery.canStart(ReceiverLink("receiver"), stoppedAttempt = 12, now = 99L))
+        assertFalse(recovery.canStart(null, stoppedAttempt = 12, now = 99L))
+    }
+
+    @Test fun replacementKeyRejectsOldAudioInBothDirectionsAndAllowsASequenceRestart() {
+        val cocKey = ByteArray(32) { 1 }
+        val gattKey = ByteArray(32) { 2 }
+        val payload = byteArrayOf(42)
+        val downlink = Wire.AudioSeal.ANDROID_TO_IPHONE
+        val uplink = Wire.AudioSeal.IPHONE_TO_ANDROID
+        for ((outgoing, incoming) in listOf(downlink to uplink, uplink to downlink)) {
+            val coc = Wire.AudioSeal(cocKey, outgoing, incoming)
+            val gatt = Wire.AudioSeal(gattKey, outgoing, incoming)
+            val receiver = Wire.AudioSeal(gattKey, incoming, outgoing)
+            val first = gatt.seal(payload)
+            assertNull(receiver.open(coc.seal(payload)))
+            assertEquals(0L, Wire.AudioSeal.sequence(first))
+            assertArrayEquals(payload, receiver.open(first))
+            assertNull(receiver.open(first))
+            assertNull(receiver.open(Wire.AudioSeal(gattKey, incoming, outgoing).seal(payload)))
+            assertArrayEquals(payload, receiver.open(gatt.seal(payload)))
+        }
+    }
+
     @Test fun coCBindingMatchesIosAndSeparatesTheTwoRoles() {
         val token = ByteArray(16) { it.toByte() }
         fun expected(hex: String) = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()

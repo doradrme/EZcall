@@ -15,6 +15,21 @@ struct AudioJitterCheck {
     }
 
     static func main() {
+        let firstInput = UUID()
+        let secondInput = UUID()
+        let audioStarted = ContinuousClock.now
+        var microphone = MicrophoneReadiness()
+        let deadline = microphone.arm(firstInput, now: audioStarted)
+        microphone.cancel(keepingDeadline: true)
+        precondition(microphone.arm(secondInput, now: audioStarted.advanced(by: .milliseconds(700))) == deadline)
+        precondition(!microphone.verify(firstInput) && !microphone.expire(firstInput, now: deadline))
+        precondition(!microphone.expire(secondInput, now: deadline.advanced(by: .milliseconds(-1))))
+        precondition(microphone.expire(secondInput, now: deadline))
+        precondition(microphone.verify(secondInput) && !microphone.verify(secondInput))
+        precondition(microphone.arm(firstInput, now: deadline) > deadline)
+        microphone.cancel(keepingDeadline: false)
+        precondition(!microphone.verify(firstInput))
+
         precondition(CallAudio.captureAge(now: 2, firstSample: 1.99, duration: 0.02) == .zero)
         precondition(CallAudio.captureAge(now: 2, firstSample: 1.5, duration: 0.02) >= CallAudio.microphoneBudget)
         precondition(CallAudio.frequencies("5")?.0 == 770 && CallAudio.frequencies("5")?.1 == 1336)

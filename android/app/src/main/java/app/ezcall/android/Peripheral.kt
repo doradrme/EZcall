@@ -66,7 +66,7 @@ internal class Peripheral(
     private val selectKey: (ByteArray) -> ReceiverCredential?,
     private val onReady: (ReceiverCredential, ReceiverLink, ByteArray?, String?) -> Boolean,
     private val onAudioAvailabilityChanged: (ReceiverLink) -> Unit,
-    private val onCoCLost: () -> Unit,
+    private val onCoCLost: (ReceiverLink) -> Unit,
     private val onRequest: (ReceiverLink, JSONObject) -> Unit,
     private val onAudio: (ByteArray) -> Unit,
     private val onDisconnect: (ReceiverLink) -> Unit,
@@ -74,7 +74,7 @@ internal class Peripheral(
     private val onError: (String) -> Unit,
     private val onUnsupported: () -> Unit,
     private val onAudioDelivery: (String) -> Unit,
-    private val onAudioSent: () -> Unit,
+    private val onAudioSent: (CallMedia) -> Unit,
     private val testLog: () -> AudioTestLog?
 ) {
     private val appContext = context.applicationContext
@@ -129,6 +129,7 @@ internal class Peripheral(
         var offered = 0
             private set
         var sent = 0
+        var cocWriteCompleted = false
         val delay = BleAudioQueueDelay()
         var submitted = 0
         var stale = 0
@@ -430,7 +431,7 @@ internal class Peripheral(
                     connection.audioDeliveryInFlight?.let {
                         if (status == BluetoothGatt.GATT_SUCCESS) {
                             it.sent++
-                            if (it === audioDelivery) onAudioSent()
+                            if (it === audioDelivery) onAudioSent(CallMedia.GATT)
                         } else it.failed++
                     }
                     connection.audioDeliveryInFlight = null
@@ -549,6 +550,8 @@ internal class Peripheral(
 
     fun coCReady() = audioPeer?.let { it.ready && !it.closing && it.cocReady } == true
 
+    fun audioLink() = audioPeer?.takeIf { it.ready && !it.closing }?.link
+
     fun supportsPinnedMedia() = audioPeer?.supportsPinnedMedia == true
 
     fun offerCoC() {
@@ -632,9 +635,20 @@ internal class Peripheral(
         if (!audioActive) return false
         val connection = audioPeer?.takeIf { it.ready && !it.closing } ?: return false
         if (audioMedia == CallMedia.COC) {
-            val sent = coCReady() && connection.coc?.send(packet, expires) == true
-            if (sent) onAudioSent()
-            return sent
+            val channel = connection.coc?.takeIf { coCReady() } ?: return false
+            val delivery = audioDelivery
+            val onWritten: (() -> Unit)? = if (delivery != null && !delivery.cocWriteCompleted) {
+                {
+                    handler.post {
+                        if (audioDelivery === delivery && audioMedia == CallMedia.COC && audioPeer === connection &&
+                            connection.coc === channel && !delivery.cocWriteCompleted) {
+                            delivery.cocWriteCompleted = true
+                            onAudioSent(CallMedia.COC)
+                        }
+                    }
+                }
+            } else null
+            return channel.send(packet, expires, onWritten)
         }
         if (audioMedia != CallMedia.GATT || !connection.audioSubscribed) return false
         audioDelivery?.offer(packet.size)
@@ -850,7 +864,8 @@ internal class Peripheral(
                         connection.coc = null
                         connection.cocOfferID = null
                         connection.cocBound = false
-                        if (audioPeer === connection && audioActive && audioMedia == CallMedia.COC) onCoCLost()
+                        if (wasBound && audioPeer === connection && audioMedia == CallMedia.COC &&
+                            !connection.closing) connection.link?.let(onCoCLost)
                         if (wasBound && !connection.closing) connection.link?.let(onAudioAvailabilityChanged)
                     }
                 }).also { it.start(token, initiator = false) }

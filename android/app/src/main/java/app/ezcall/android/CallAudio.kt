@@ -220,7 +220,7 @@ internal class CallAudio(private val context: Context, private val events: Event
                     }
                     AudioBridge.ERROR, AudioBridge.ROUTE_FAILED -> post {
                         if (stream === audio) endStream(String(payload, Charsets.UTF_8).take(160),
-                            routeFailed = type == AudioBridge.ROUTE_FAILED)
+                             routeFailed = type == AudioBridge.ROUTE_FAILED, restoreHandset = true)
                     }
                 }
             }
@@ -242,7 +242,7 @@ internal class CallAudio(private val context: Context, private val events: Event
             if (injectionOpened) current.decoder = runCatching { Opus.Decoder() }.getOrNull()
         }
         if (current.encoder == null || current.decoder == null) {
-            endStream("Android couldn't start the Opus codec.")
+            endStream("Android couldn't start the Opus codec.", restoreHandset = true)
             return
         }
         events.onAudioStarted(current.attempt, current.key.copyOf(), uplink = injectionOpened,
