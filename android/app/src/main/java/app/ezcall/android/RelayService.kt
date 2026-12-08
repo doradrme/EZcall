@@ -230,7 +230,7 @@ internal class RelayService : Service() {
     private var failedAudioTrial: Int? = null
     private var audioRetry: ScheduledAudioRetry? = null
     private val audioRetryBudget = AudioRetryBudget(maxRetries = 2)
-    private var restartAudioAfterStop = false
+    private var restartAudioAfterStop: Long? = null
     private var stoppingAudio = false
     private var recoveringCall: CallRecovery? = null
     private var answeringCall: String? = null
@@ -423,7 +423,7 @@ internal class RelayService : Service() {
                     "$reason, attempt=$attempt, routeFailed=$routeFailed, route=$route")
                 else ConnectionJournal.record(this@RelayService, ConnectionJournal.Code.AUDIO_ENDED, "route=$route, attempt=$attempt")
                 stoppingAudio = false
-                restartAudioAfterStop = false
+                restartAudioAfterStop = null
                 releaseCallSetupWakeLock()
                 clearAudioDeadline()
                 audioCall = null
@@ -486,7 +486,7 @@ internal class RelayService : Service() {
                     fallBackToSenderAudio(callId, reason)
                     return@post
                 }
-                if ((restart || failed) && canRetryAudio(callId)) {
+                if ((restart != null || failed) && canRetryAudio(callId)) {
                     val plan = routePlan?.takeIf { failed && routeFailed && it.callId == callId }
                     val alternate = plan?.alternate()
                     if (plan?.canRemember == true) {
@@ -503,7 +503,7 @@ internal class RelayService : Service() {
                             "to=${if (alternate.normal) "normal" else "redirect"}")
                     }
                     sendAudioState(callId, retrying = true)
-                    scheduleAudioRetry(callId, if (alternate != null) AUDIO_ALTERNATE_ROUTE_RETRY_MS else AUDIO_RETRY_MS)
+                    scheduleAudioRetry(callId, if (alternate != null) AUDIO_ALTERNATE_ROUTE_RETRY_MS else restart ?: AUDIO_RETRY_MS)
                     return@post
                 }
                 if (reason != null) {
@@ -1787,7 +1787,7 @@ internal class RelayService : Service() {
         }
         else if (tracked?.state == "active") {
             if (audioCall == null) startAudio(id)
-            else stopAudio(restart = true)
+            else stopAudio(restart = true, retryDelayMs = 0)
         }
         if (simulation) RelayState.testStage(if (audio) TestCallReport.Stage.AUDIO else TestCallReport.Stage.NO_AUDIO)
     }
@@ -2477,7 +2477,7 @@ internal class RelayService : Service() {
         audioTimeout = null
     }
 
-    private fun stopAudio(restart: Boolean = false, reason: String? = null) {
+    private fun stopAudio(restart: Boolean = false, reason: String? = null, retryDelayMs: Long = AUDIO_RETRY_MS) {
         releaseCallSetupWakeLock()
         clearAudioDeadline()
         clearAudioRetry()
@@ -2491,7 +2491,7 @@ internal class RelayService : Service() {
             }
             return
         }
-        restartAudioAfterStop = restart
+        restartAudioAfterStop = retryDelayMs.takeIf { restart }
         stoppingAudio = true
         audioPublished = false
         audioReadiness = 0
