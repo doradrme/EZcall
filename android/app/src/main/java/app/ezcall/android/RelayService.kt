@@ -419,20 +419,29 @@ internal class RelayService : Service() {
                 }
                 cocRecovery?.takeIf { it.call == callId }?.let { recovery ->
                     val channel = transport
-                    if (recovery.canStart(channel?.audioLink(), attempt, SystemClock.elapsedRealtime()) &&
-                        canRetryAudio(callId) && CallAudio.Setup.mediaPreference(this@RelayService) == CallMediaPreference.HYBRID &&
-                        mediaPayloadLimit(channel, CallMedia.GATT) > 0) {
-                        sendAudioState(callId, retrying = true)
-                        startAudio(callId)
-                    } else {
-                        cocRecovery = null
-                        // The normal link-reconnect flow takes over if GATT itself disappeared.
-                        if (recoveringCall == null && owner.owns(callId, recovery.peer.id)) {
-                            audioRetryBudget.stop(callId)
-                            sendAudioState(callId, reason ?: HANDSET_AUDIO_MESSAGE)
+                    val eligible = canRetryAudio(callId) &&
+                        CallAudio.Setup.mediaPreference(this@RelayService) == CallMediaPreference.HYBRID &&
+                        mediaPayloadLimit(channel, CallMedia.GATT) > 0
+                    when (recovery.afterStop(channel?.audioLink(), owner.owns(callId, recovery.peer.id),
+                        attempt, SystemClock.elapsedRealtime(), eligible)) {
+                        CoCGattRecovery.AfterStop.TRY_GATT -> {
+                            sendAudioState(callId, retrying = true)
+                            startAudio(callId)
+                            return@post
+                        }
+                        CoCGattRecovery.AfterStop.HANDSET -> {
+                            cocRecovery = null
+                            if (recoveringCall == null) {
+                                audioRetryBudget.stop(callId)
+                                sendAudioState(callId, reason ?: HANDSET_AUDIO_MESSAGE)
+                            }
+                            return@post
+                        }
+                        CoCGattRecovery.AfterStop.CALL_LINK -> {
+                            // The new authenticated link owns call recovery.
+                            cocRecovery = null
                         }
                     }
-                    return@post
                 }
                 if (reason == AudioBridge.HANDSET_ISOLATION_FAILED) {
                     sendAudioState(callId, reason)
@@ -918,6 +927,7 @@ internal class RelayService : Service() {
     }
 
     private fun resetCallLink() {
+        cocRecovery = null
         closeLanAudio()
         val simulation = simulatedCall?.takeIf { it.state == "active" }
         val tracked = call?.takeIf { it.id == relayedCall && (it.canRecoverCallLink || it.id == answeringCall) }
@@ -2022,8 +2032,16 @@ internal class RelayService : Service() {
 
     internal class CoCGattRecovery(val call: String, val peer: ReceiverLink, private val sourceAttempt: Int,
                                    val deadline: Long) {
+        enum class AfterStop { TRY_GATT, HANDSET, CALL_LINK }
+
         fun canStart(peer: ReceiverLink?, stoppedAttempt: Int, now: Long) =
             peer === this.peer && stoppedAttempt == sourceAttempt && now < deadline
+
+        fun afterStop(peer: ReceiverLink?, ownerMatches: Boolean, stoppedAttempt: Int, now: Long, eligible: Boolean) = when {
+            peer !== this.peer || !ownerMatches -> AfterStop.CALL_LINK
+            eligible && canStart(peer, stoppedAttempt, now) -> AfterStop.TRY_GATT
+            else -> AfterStop.HANDSET
+        }
 
         companion object {
             fun allowed(preference: CallMediaPreference, gattPayloadLimit: Int, sessionAware: Boolean) =

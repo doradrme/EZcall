@@ -69,6 +69,20 @@ class CocFallbackRegressionTest {
         assertEquals(CallMedia.WIFI, select(CallMediaPreference.WIFI, stopping, false, 96, true, true))
     }
 
+    @Test fun stoppingOnEitherSideOfCallResumeLeavesTheNewControlLinkIndependent() {
+        val oldPeer = ReceiverLink("receiver")
+        val reconnectedPeer = ReceiverLink("receiver")
+        val recovery = RelayService.CoCGattRecovery("call", oldPeer, sourceAttempt = 12, deadline = 100L)
+        val callLink = RelayService.CoCGattRecovery.AfterStop.CALL_LINK
+        assertEquals(callLink, recovery.afterStop(null, ownerMatches = true, 12, 90L, eligible = false))
+        assertEquals(callLink, recovery.afterStop(reconnectedPeer, ownerMatches = true, 12, 90L, eligible = true))
+        assertEquals(callLink, recovery.afterStop(oldPeer, ownerMatches = false, 12, 90L, eligible = true))
+        assertEquals(RelayService.CoCGattRecovery.AfterStop.TRY_GATT,
+            recovery.afterStop(oldPeer, ownerMatches = true, 12, 90L, eligible = true))
+        assertEquals(RelayService.CoCGattRecovery.AfterStop.HANDSET,
+            recovery.afterStop(oldPeer, ownerMatches = true, 13, 90L, eligible = true))
+    }
+
     @Test fun coCBindingMatchesIosAndSeparatesTheTwoRoles() {
         val token = ByteArray(16) { it.toByte() }
         fun expected(hex: String) = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
