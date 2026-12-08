@@ -361,6 +361,15 @@ internal class CallAudio(private val context: Context, private val events: Event
             prefs(context).edit().putBoolean("normal_call_mode", enabled).apply()
         }
 
+        fun mediaPreference(context: Context): CallMediaPreference {
+            val saved = prefs(context).getString("call_media", null)
+            return CallMediaPreference.entries.firstOrNull { it.name == saved } ?: CallMediaPreference.HYBRID
+        }
+
+        fun setMediaPreference(context: Context, preference: CallMediaPreference) {
+            prefs(context).edit().putString("call_media", preference.name).apply()
+        }
+
         enum class Method {
             ROOT, SHIZUKU, WIRELESS, USB;
 

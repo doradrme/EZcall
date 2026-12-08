@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Log
 import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
@@ -50,6 +51,7 @@ internal data class LinkAttempt(val signal: LinkSignal, val elapsedMs: Long, val
 }
 
 internal object ConnectionCheck {
+    const val PONG_LOG_TAG = "EzcallPong"
     private val handler = Handler(Looper.getMainLooper())
     private var send: ((String) -> Boolean)? = null
     private var authenticatedOnly: (() -> Boolean)? = null
@@ -73,6 +75,7 @@ internal object ConnectionCheck {
     var reportGeneration = 0
         private set
     val running get() = send != null
+    val pendingRequestId get() = request
     val stage get() = if (request != null) LinkStage.ROUND_TRIP else last.stage
 
     fun reset() {
@@ -118,10 +121,15 @@ internal object ConnectionCheck {
     }
 
     fun reply(id: String) {
-        if (request == id) {
-            record("pong_received")
-            finish(LinkSignal(LinkStage.ROUND_TRIP), retry = false)
+        val expected = request
+        if (expected != id) {
+            val reason = if (expected == null) "no_pending_request" else "request_id_mismatch"
+            Log.i(PONG_LOG_TAG, "attempt=$id pong_rejected reason=$reason expected=$expected")
+            return
         }
+        Log.i(PONG_LOG_TAG, "attempt=$id pong_accepted rtt_ms=${elapsed(sentAt)}")
+        record("pong_received")
+        finish(LinkSignal(LinkStage.ROUND_TRIP), retry = false)
     }
 
     fun respond(context: Context, role: String, nearby: Boolean, serviceRunning: Boolean, id: String,
@@ -181,6 +189,7 @@ internal object ConnectionCheck {
                     failure = null
                     milestones += LinkStage.ROUND_TRIP
                     record("ping_sent")
+                    Log.i(PONG_LOG_TAG, "attempt=$id ping_queued")
                     changed?.invoke()
                 }
             }
@@ -211,6 +220,10 @@ internal object ConnectionCheck {
         handler.removeCallbacks(poll)
         if (result.issue != null || timeline.lastOrNull()?.optString("step") != "pong_received") {
             record(result.stage.name.lowercase(), result)
+        }
+        val issue = result.issue
+        if (request != null && issue != null) {
+            Log.i(PONG_LOG_TAG, "attempt=$attemptId test_failed issue=${issue.name.lowercase()} status=${result.status} wait_ms=${elapsed(sentAt)}")
         }
         results += LinkAttempt(result, elapsed(started), (milestones + result.stage).toList(), attemptId, timeline.toList())
         request = null

@@ -208,6 +208,12 @@
     <string name="s_audio_mode_retry_normal">Ses yolu kaybolduğunda normal modda kalmak için «%1$s» seçeneğini seçin.</string>
     <string name="s_audio_mode_help">Otomatik mod son kararlı modu yeniden kullanır. Kayıtlı mod yoksa normal modda başlar. Android ses yolunu kaybederse diğer modu bir kez deneyebilir. Normal mod bu telefonun mikrofonunu açık bırakır ve arama sesini kapatır veya kısar. Değişiklik sonraki aramadan itibaren geçerlidir.</string>
     <string name="s_audio_mode_help_label">Arama sesi modları hakkında</string>
+    <string name="s_audio_media">Arama sesi bağlantısı</string>
+    <string name="s_audio_media_hybrid">Hibrit · Başlangıçta L2CAP veya GATT</string>
+    <string name="s_audio_media_coc">Yalnızca L2CAP</string>
+    <string name="s_audio_media_wifi">Yalnızca Wi-Fi</string>
+    <string name="s_audio_coc_unavailable">L2CAP sesi kullanılamıyor. Gönderen telefonu kullanın veya başka bir ses bağlantısı seçin.</string>
+    <string name="s_audio_wifi_unavailable">Wi-Fi arama sesi kullanılamıyor. İki telefonun aynı ağda olduğunu kontrol edin veya başka bir ses bağlantısı seçin.</string>
     <string name="s_audio_requires_android_13">Bu Android sürümünde arama sesi gönderen telefonda kalır. Kuruluma devam edebilir ve arama denetimlerini, SMS’leri ve kişileri kullanabilirsiniz. Arama sesi aktarımı için Android 13 veya üzeri ve uyumlu bir gönderen telefon gerekir.</string>
     <string name="s_call_history">Arama geçmişi</string>
     <string name="s_share_call_history">Son 100 Android aramasını bağlı alıcılarla paylaşın.</string>

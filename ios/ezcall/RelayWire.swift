@@ -29,8 +29,14 @@ enum RelayWire {
     static let readyCapabilities = [
         "type": "ready", "unpair": "1", "audio_pairs": "1", "call_progress": "1",
         "audio_route_v2": "1", "lan_audio": "1", "lan_pcm_10": "1", "call_controls": "1",
-        "call_ownership": "1", "ping_reply": "1", "sms_tombstones": "1", "sms_lan_v1": "1"
+        "call_ownership": "1", "ping_reply": "1", "sms_tombstones": "1", "sms_lan_v1": "1", "audio_coc_v2": "1"
     ]
+
+    static func cocBindingProof(token: Data, initiator: Bool) -> Data {
+        let role = initiator ? "client" : "server"
+        return Data(HMAC<SHA256>.authenticationCode(for: Data("xcall/v2/audio-coc/\(role)".utf8),
+                                                   using: SymmetricKey(data: token)))
+    }
 
     static func pairingSecret(_ input: String) -> Data? {
         let token = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -72,6 +78,31 @@ enum RelayWire {
     static func frame(_ body: Data) throws -> Data {
         guard (1...limit).contains(body.count) else { throw WireError.malformed }
         return bytes(UInt32(body.count)) + body
+    }
+}
+
+struct CoCAudioFrames {
+    private var bytes = Data()
+
+    static func encode(_ packet: Data) -> Data? {
+        guard valid(packet.count) else { return nil }
+        return RelayWire.bytes(UInt16(packet.count)) + packet
+    }
+
+    mutating func append(_ chunk: Data) { bytes.append(chunk) }
+
+    mutating func next() throws -> Data? {
+        guard bytes.count >= 2 else { return nil }
+        let length = bytes.prefix(2).reduce(0) { ($0 << 8) | Int($1) }
+        guard Self.valid(length) else { throw WireError.malformed }
+        guard bytes.count >= length + 2 else { return nil }
+        let packet = Data(bytes.dropFirst(2).prefix(length))
+        bytes.removeFirst(length + 2)
+        return packet
+    }
+
+    private static func valid(_ length: Int) -> Bool {
+        (AudioSeal.overhead + 1...AudioSeal.maxGattPacket).contains(length)
     }
 }
 

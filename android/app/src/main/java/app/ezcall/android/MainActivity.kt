@@ -1693,7 +1693,8 @@ class MainActivity : AppCompatActivity() {
         val error: Int?,
         val rootGranted: Boolean,
         val hasTestReport: Boolean,
-        val normalCallMode: Boolean
+        val normalCallMode: Boolean,
+        val mediaPreference: CallMediaPreference
     ) {
         val shizuku get() = method == CallAudio.Setup.Method.SHIZUKU
     }
@@ -1711,7 +1712,7 @@ class MainActivity : AppCompatActivity() {
             paired || (configured && LocalAdb.hasKey()),
             CallAudio.Setup.method(this),
             setupAudioError, rootGranted,
-            RelayState.testCall != null, CallAudio.Setup.normalCallMode(this))
+            RelayState.testCall != null, CallAudio.Setup.normalCallMode(this), CallAudio.Setup.mediaPreference(this))
         if (shownAudio == display) return
         shownAudio = display
         val networkSetup = detail == Detail.NETWORK_SETUP
@@ -1761,6 +1762,11 @@ class MainActivity : AppCompatActivity() {
             if (supportsPstn && (twoWayAudio || display.configured && display.method != null)) {
                 panel.addView(textButton(getString(R.string.s_ui_ready_methods), ::openAudioSetup)
                     .apply { isEnabled = !display.busy }, space(top = 8))
+            }
+            if (supportsPstn) {
+                val media = settingsRow(R.drawable.ic_link, getString(R.string.s_audio_media),
+                    getString(mediaLabel(display.mediaPreference)), enabled = !display.busy, action = ::chooseCallMedia)
+                panel.addView(surfaceCard(media.view), space(top = 12))
             }
             if (supportsHandsetAudioIsolation()) addAudioMode(panel, display)
             if (display.hasTestReport) panel.addView(textButton(getString(R.string.s_test_report), ::openReport), space(top = 8))
@@ -1960,6 +1966,27 @@ class MainActivity : AppCompatActivity() {
             .setSingleChoiceItems(arrayOf(getString(R.string.s_audio_mode_auto), getString(R.string.s_audio_mode_normal)),
                 if (normal) 1 else 0) { dialog, which ->
                 CallAudio.Setup.setNormalCallMode(this, which == 1)
+                dialog.dismiss()
+                renderAudio()
+            }
+            .setNegativeButton(R.string.ez_cancel, null)
+            .show()
+    }
+
+    private fun mediaLabel(preference: CallMediaPreference) = when (preference) {
+        CallMediaPreference.HYBRID -> R.string.s_audio_media_hybrid
+        CallMediaPreference.COC -> R.string.s_audio_media_coc
+        CallMediaPreference.WIFI -> R.string.s_audio_media_wifi
+    }
+
+    private fun chooseCallMedia() {
+        val choices = CallMediaPreference.entries
+        ModalSheetBuilder(this).setTitle(R.string.s_audio_media)
+            .setSingleChoiceItems(choices.map { getString(mediaLabel(it)) }.toTypedArray(),
+                CallAudio.Setup.mediaPreference(this).ordinal) { dialog, which ->
+                val preference = choices[which]
+                CallAudio.Setup.setMediaPreference(this, preference)
+                RelayService.callMediaPreferenceChanged()
                 dialog.dismiss()
                 renderAudio()
             }

@@ -25,6 +25,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import app.ezcall.android.AudioTestLog
 import app.ezcall.android.AudioTestMetric
+import app.ezcall.android.CallMedia
 import app.ezcall.android.LanAudio
 import app.ezcall.android.LanPcm
 import app.ezcall.android.PairKey
@@ -1754,6 +1755,9 @@ internal class ReceiverService : Service() {
         if (!acceptsAudio(id)) return
         val session = message.optInt("audio_session").takeIf { supportsAudioRouteV2 && it > 0 }
         if (session != null && session <= latestAudioSession) return
+        val requestedMedia = message.optString(CallMedia.FIELD)
+        val media = CallMedia.read(requestedMedia)
+        if (requestedMedia.isNotEmpty() && media == null) return
         val offerReceivedAt = SystemClock.elapsedRealtime()
         Log.i("EzcallReceiver", "Call audio offer received")
         testStep(ReceiverTestStep.AUDIO_START, id)
@@ -1764,6 +1768,7 @@ internal class ReceiverService : Service() {
             return
         }
         stopPlayback(notifySender = false)
+        link?.selectMedia(media)
         val cipher = Wire.AudioSeal(keyBytes, Wire.AudioSeal.IPHONE_TO_ANDROID, Wire.AudioSeal.ANDROID_TO_IPHONE)
         seal = cipher
         audioID = id
@@ -1772,13 +1777,15 @@ internal class ReceiverService : Service() {
         dtmfOffered = message.optBoolean("dtmf")
         if (session != null) latestAudioSession = session
         val offeredLanPcm = message.optBoolean(LanPcm.CAPABILITY)
-        if (audioSession != null) {
+        if (audioSession != null || media == CallMedia.WIFI) {
             lanAudio = LanAudio.connect(this, message, keyBytes, onAudio = { path, packet ->
                 val receivedAt = SystemClock.elapsedRealtime()
                 handler.post { if (lanAudio === path) playPacket(packet, ReceiverCallTransport.WIFI, receivedAt) }
             }, onFallback = { path, packet, expires ->
                 handler.post {
-                    if (!offeredLanPcm && lanAudio === path && microphoneSending()) link?.sendAudio(packet, expires, expires - 80)
+                    if (media == null && !offeredLanPcm && lanAudio === path && microphoneSending()) {
+                        link?.sendAudio(packet, expires, expires - 80)
+                    }
                 }
             })
         }
@@ -1884,7 +1891,8 @@ internal class ReceiverService : Service() {
         diagnostics?.add("Microphone Opus payload limit: $payloadLimit bytes")
         val mute = media.microphoneMute
         mute.setMuted(muted)
-        val pcmPath = lanAudio?.takeIf { lanPcm }
+        val pinnedWifi = link?.usesPinnedWifi() == true
+        val pcmPath = lanAudio?.takeIf { lanPcm && !pinnedWifi }
         val sendRaw: ((ByteArray, Long, MicrophoneMute.State) -> Boolean)? = pcmPath?.let { path ->
             { bytes, capturedAt, capture ->
                 if (!path.ready()) false else {
@@ -1912,7 +1920,7 @@ internal class ReceiverService : Service() {
                 }
                 val queued = runCatching {
                     val packet = cipher.seal(bytes)
-                    val sent = (!lanPcm && lanAudio?.send(packet, expires) == true) ||
+                    val sent = ((!lanPcm || pinnedWifi) && lanAudio?.send(packet, expires) == true) ||
                         link?.sendAudio(packet, expires, readyAt) == true
                     if (sent) log?.track(AudioTestMetric.UPLINK_QUEUED, Wire.AudioSeal.sequence(packet))
                     sent

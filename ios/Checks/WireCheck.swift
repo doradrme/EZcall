@@ -93,6 +93,25 @@ struct WireCheck {
         var iPhoneAudio = try AudioSeal(key: audioKey)
         try check(try iPhoneAudio.seal(audioPayload) == hex(vector.c2aAudio0), "iOS audio packet agrees with Android")
         let laterPacket = try hex(vector.a2cAudio1)
+        let bindingToken = Data(0..<16)
+        try check(try RelayWire.cocBindingProof(token: bindingToken, initiator: true) ==
+                  hex("c228d197db9ab9f49c1c486a1b7c11d4b2f6d261446ff39d13aa543b41930283"), "CoC client proof agrees with Android")
+        try check(try RelayWire.cocBindingProof(token: bindingToken, initiator: false) ==
+                  hex("6f824a92284240844bb89454e35d54b507301dc5e918388acc829099638ce6fc"), "CoC server proof agrees with Android")
+        let cocPacket = Data((0..<512).map { UInt8($0 % 251) })
+        guard let cocFrame = CoCAudioFrames.encode(cocPacket) else { throw CheckFailure.invalidFixture }
+        try check(cocFrame.prefix(2) == Data([2, 0]), "CoC length agrees with Android")
+        var coc = CoCAudioFrames()
+        coc.append(Data(cocFrame.prefix(1)))
+        try check(try coc.next() == nil, "CoC tolerates a fragmented length")
+        coc.append(Data(cocFrame.dropFirst().prefix(2)))
+        try check(try coc.next() == nil, "CoC waits for the full sealed packet")
+        coc.append(Data(cocFrame.dropFirst(3)) + cocFrame)
+        try check(try coc.next() == cocPacket, "CoC reassembles the first sealed packet")
+        try check(try coc.next() == cocPacket, "CoC reads the next frame from the same chunk")
+        try check(try coc.next() == nil, "CoC consumes both frames")
+        coc.append(Data([2, 1]))
+        try reject("invalid CoC frame size") { _ = try coc.next() }
         try check(iPhoneAudio.open(laterPacket) == audioPayload, "Android audio opens on iOS after a gap")
         try check(iPhoneAudio.open(try hex(vector.a2cAudio0)) == nil, "Older audio sequence is rejected")
         try check(iPhoneAudio.open(laterPacket) == nil, "Replayed audio is rejected")

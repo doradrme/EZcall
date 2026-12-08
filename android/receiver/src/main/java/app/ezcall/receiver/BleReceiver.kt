@@ -23,9 +23,12 @@ import android.os.Build
 import android.os.Handler
 import android.os.ParcelUuid
 import android.os.SystemClock
+import android.util.Base64
 import android.util.Log
 import app.ezcall.android.AudioTestLog
 import app.ezcall.android.AudioTestMetric
+import app.ezcall.android.BleAudioChannel
+import app.ezcall.android.CallMedia
 import app.ezcall.android.LanAudio
 import app.ezcall.android.Wire
 import app.ezcall.android.bleWriteRetryDelay
@@ -68,7 +71,7 @@ internal class BleReceiver(
     private val testLog: () -> AudioTestLog?,
     private val realCallLog: () -> AudioTestLog?
 ) {
-    private data class Frame(val bytes: ByteArray, val diagnostic: String?, val queuedAt: Long)
+    private data class Frame(val bytes: ByteArray, val diagnostic: String?, val queuedAt: Long, val pongId: String?)
     private data class MicrophonePacket(val bytes: ByteArray, val expiresAt: Long, val readyAt: Long)
     private var active = false
     private var scanner: BluetoothLeScanner? = null
@@ -76,6 +79,8 @@ internal class BleReceiver(
     private var peer: BluetoothGatt? = null
     private var rx: BluetoothGattCharacteristic? = null
     private var audioRx: BluetoothGattCharacteristic? = null
+    private var coc: BleAudioChannel? = null
+    private var audioMedia: CallMedia? = null
     private var audioSubscription: BleAudioSubscription<BluetoothGattCharacteristic>? = null
     private var skipAudioOnce: BluetoothDevice? = null
     private var reader = Wire.Reader()
@@ -120,6 +125,9 @@ internal class BleReceiver(
             return@Runnable
         }
         val channel = if (writing?.uuid == Wire.audioIn) "audio" else "control"
+        frames.firstOrNull()?.pongId?.let {
+            Log.i(ConnectionCheck.PONG_LOG_TAG, "attempt=$it pong_gatt_callback_timeout channel=$channel offset=$frameOffset")
+        }
         val detail = "GATT $channel write timed out; frame=${frames.firstOrNull()?.diagnostic ?: "other"}, queuedControl=${frames.size}"
         Log.w("EzcallReceiver", detail)
         realCallLog()?.add(detail)
@@ -146,17 +154,31 @@ internal class BleReceiver(
     fun send(body: JSONObject): Boolean {
         val log = testLog()
         val label = log?.controlLabel(body)
+        val pongId = if (body.optString("type") == "pong") body.opt("id") as? String else null
         if (!ready || frames.size >= 24) {
+            pongId?.let {
+                Log.i(ConnectionCheck.PONG_LOG_TAG, "attempt=$it pong_queue_rejected ready=$ready ahead=${frames.size}")
+            }
             label?.let { log?.add("BLE TX $it rejected: ready=$ready queuedControl=${frames.size}") }
             return false
         }
         label?.let { log?.add("BLE TX $it queued: ahead=${frames.size} inFlight=${writeChannel()} controlChunk=$maxWrite") }
         return guarded {
-            enqueue(checkNotNull(session).seal(body.toString().toByteArray()), label)
+            enqueue(checkNotNull(session).seal(body.toString().toByteArray()), label, pongId)
         }
     }
 
     fun sendAudio(packet: ByteArray, expiresAt: Long, readyAt: Long): Boolean {
+        if (audioMedia == CallMedia.COC) {
+            val sent = coc?.send(packet, expiresAt) == true
+            if (sent) {
+                val log = testLog() ?: realCallLog()
+                log?.bleUplinkQueue?.record(SystemClock.elapsedRealtime() - readyAt)
+                log?.track(AudioTestMetric.UPLINK_WRITE_SUBMITTED, Wire.AudioSeal.sequence(packet))
+            }
+            return sent
+        }
+        if (audioMedia == CallMedia.WIFI) return false
         if (!ready || audioRx == null || packet.size > maxAudioWrite) return false
         // Keep up to 60 ms of speech across bursts of GATT write callbacks.
         if (microphonePackets.size == 3) {
@@ -169,13 +191,14 @@ internal class BleReceiver(
     }
 
     fun clearMicrophonePackets() {
+        coc?.clear()
         val log = testLog() ?: realCallLog()
         log?.count(AudioTestMetric.UPLINK_QUEUE_DROPPED, microphonePackets.size)
         microphonePackets.clear()
     }
 
     fun describeTestLink(log: AudioTestLog) {
-        log.add("BLE link: ready=$ready ATT payload=$maxAudioWrite bytes controlChunk=$maxWrite bytes audioWrite=${audioRx != null} media=gatt inFlight=${writeChannel()}")
+        log.add("BLE link: ready=$ready ATT payload=$maxAudioWrite bytes controlChunk=$maxWrite bytes audioWrite=${audioRx != null} CoC=${coc?.ready == true} media=${audioMedia?.wire ?: "legacy"} inFlight=${writeChannel()}")
     }
 
     private fun writeChannel() = when (writing?.uuid) {
@@ -196,7 +219,18 @@ internal class BleReceiver(
         }
     }
 
-    fun audioPayloadLimit() = if (audioRx != null) (maxAudioWrite - Wire.AudioSeal.OVERHEAD).coerceAtLeast(0) else 0
+    fun selectMedia(media: CallMedia?) {
+        clearMicrophonePackets()
+        audioMedia = media
+    }
+
+    fun usesPinnedWifi() = audioMedia == CallMedia.WIFI
+
+    fun audioPayloadLimit() = when (audioMedia) {
+        CallMedia.COC -> if (coc?.ready == true) BleAudioChannel.PAYLOAD_LIMIT else 0
+        CallMedia.WIFI -> BleAudioChannel.PAYLOAD_LIMIT
+        else -> if (audioRx != null) (maxAudioWrite - Wire.AudioSeal.OVERHEAD).coerceAtLeast(0) else 0
+    }
 
     private fun writeNextMicrophonePacket() {
         val now = SystemClock.elapsedRealtime()
@@ -389,6 +423,10 @@ internal class BleReceiver(
                 }
                 if (characteristic.uuid == Wire.receive) {
                     val frame = frames.first()
+                    frame.pongId?.let {
+                        val final = frameOffset == frame.bytes.size
+                        Log.i(ConnectionCheck.PONG_LOG_TAG, "attempt=$it pong_gatt_callback status=$status offset=$frameOffset/${frame.bytes.size} final=$final gatt_ms=$elapsed")
+                    }
                     frame.diagnostic?.let {
                         log?.add("BLE TX $it write callback: offset=$frameOffset/${frame.bytes.size} status=$status gatt=${elapsed}ms handler=${handlerDelay}ms")
                     }
@@ -422,7 +460,7 @@ internal class BleReceiver(
             dispatch(gatt) {
                 when (characteristic.uuid) {
                     Wire.transmit -> reader.feed(value) { receive(it, callbackAt) }
-                    Wire.audioOut -> if (ready) {
+                    Wire.audioOut -> if (ready && (audioMedia == null || audioMedia == CallMedia.GATT)) {
                         val log = testLog()
                         if (log?.count(AudioTestMetric.DOWNLINK_RECEIVED) == 1) {
                             log.add("BLE first audio notification: bytes=${value.size} handler=${SystemClock.elapsedRealtime() - callbackAt}ms")
@@ -491,8 +529,13 @@ internal class BleReceiver(
             if (gatt.writeCharacteristic(target)) BluetoothStatusCodes.SUCCESS else BluetoothStatusCodes.ERROR_UNKNOWN
         }
 
-    private fun enqueue(body: ByteArray, diagnostic: String? = null) {
-        frames.addLast(Frame(Wire.frame(body), diagnostic, SystemClock.elapsedRealtime()))
+    private fun enqueue(body: ByteArray, diagnostic: String? = null, pongId: String? = null) {
+        val frame = Frame(Wire.frame(body), diagnostic, SystemClock.elapsedRealtime(), pongId)
+        val ahead = frames.size
+        frames.addLast(frame)
+        pongId?.let {
+            Log.i(ConnectionCheck.PONG_LOG_TAG, "attempt=$it pong_queued ahead=$ahead in_flight=${writeChannel()} audio_subscription=${audioSubscription?.inFlight == true}")
+        }
         pump()
     }
 
@@ -506,6 +549,9 @@ internal class BleReceiver(
         val end = minOf(frame.bytes.size, frameOffset + maxWrite)
         writeStarted = SystemClock.elapsedRealtime()
         val status = write(gatt, target, frame.bytes.copyOfRange(frameOffset, end), BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+        frame.pongId?.let {
+            Log.i(ConnectionCheck.PONG_LOG_TAG, "attempt=$it pong_gatt_submit status=$status offset=$frameOffset..$end/${frame.bytes.size} queue_ms=${writeStarted - frame.queuedAt}")
+        }
         frame.diagnostic?.let {
             testLog()?.add("BLE TX $it write submit: offset=$frameOffset..$end/${frame.bytes.size} status=$status queued=${writeStarted - frame.queuedAt}ms")
         }
@@ -541,6 +587,7 @@ internal class BleReceiver(
                 candidate = keys.next
             }
             val ready = JSONObject().put("type", "ready").put("unpair", "1").put("ping_reply", "1").put("sms_tombstones", "1")
+                .put(BleAudioChannel.CAPABILITY, "1")
                 .put("audio_pairs", "1").put("call_progress", "1").put("audio_route_v2", "1")
                 .put("call_controls", "1").put("call_ownership", "1").put("device_name", Build.MODEL).put("lan_audio", "1")
                 .put(LanAudio.REFRESH_CAPABILITY, "1")
@@ -559,6 +606,10 @@ internal class BleReceiver(
             ConnectionCheck.signal(LinkStage.ROUND_TRIP)
             pump()
         }
+        if (envelope.optString("type") == BleAudioChannel.OFFER) {
+            openCoC(envelope)
+            return
+        }
         val log = testLog()
         val label = log?.controlLabel(envelope)
         if (label != null) log?.add("BLE RX $label authenticated: final-fragment handler=${handlerDelay}ms")
@@ -568,6 +619,33 @@ internal class BleReceiver(
                 newLog.add("BLE RX call/ringing authenticated: final-fragment handler=${handlerDelay}ms")
             }
         }
+    }
+
+    private fun openCoC(offer: JSONObject) {
+        val device = peer?.device ?: return
+        val id = offer.optString("id")
+        val psm = offer.optInt("psm")
+        if (id.length != 36 || psm !in 0x80..0xff || coc?.ready == true) return
+        val encoded = offer.optString("token")
+        if (encoded.length != 24) return
+        val token = runCatching { Base64.decode(encoded, Base64.NO_WRAP) }.getOrNull()
+            ?.takeIf { it.size == BleAudioChannel.TOKEN_BYTES } ?: return
+        val socket = runCatching { device.createInsecureL2capChannel(psm) }.getOrNull()
+        if (socket == null) {
+            token.fill(0)
+            return
+        }
+        coc?.close()
+        coc = BleAudioChannel(socket, handler, onReady = { channel ->
+            if (coc === channel && !send(JSONObject().put("type", BleAudioChannel.BOUND).put("id", id))) channel.close()
+        }, onPacket = { channel, packet ->
+            if (coc === channel && ready && audioMedia == CallMedia.COC) {
+                testLog()?.count(AudioTestMetric.DOWNLINK_RECEIVED)
+                audio(packet)
+            }
+        }, onClosed = { channel ->
+            if (coc === channel) coc = null
+        }).also { it.start(token, initiator = true) }
     }
 
     private fun retry(detail: String, diagnostic: String = detail) {
@@ -597,6 +675,9 @@ internal class BleReceiver(
         controlWriteRetries = 0
         val old = peer
         peer = null
+        coc?.close()
+        coc = null
+        audioMedia = null
         runCatching { old?.disconnect() }
         runCatching { old?.close() }
         rx = null
@@ -611,6 +692,9 @@ internal class BleReceiver(
         requestedPriority = null
         maxWrite = 20
         maxAudioWrite = 20
+        frames.forEach { frame ->
+            frame.pongId?.let { Log.i(ConnectionCheck.PONG_LOG_TAG, "attempt=$it pong_abandoned reason=link_closed") }
+        }
         frames.clear()
         clearMicrophonePackets()
         frameOffset = 0
