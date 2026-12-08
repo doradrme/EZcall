@@ -2029,11 +2029,11 @@ internal class RelayService : Service() {
             return
         }
         if (RelayState.realAudioTest.trial?.let { it.callId == id && it.id == failedAudioTrial } == true) return
-        val channel = transport ?: return
         if (recoveringCall != null) {
             if (recoveringCall?.id == id && silentRecoveryCall != id) pauseAudioRoute(id)
             return
         }
+        val channel = transport ?: return
         if (audioCall == id || usingNativeCalls && audioCall != null) return
         if (!audioRetryBudget.start(id)) return
         val preference = CallAudio.Setup.mediaPreference(this)
@@ -2184,11 +2184,15 @@ internal class RelayService : Service() {
             stopAudio(reason = reason)
             return
         }
-        if (canRetryAudio(id) && CoCGattRecovery.allowed(CallAudio.Setup.mediaPreference(this),
+        pauseAudioRoute(id)
+        val preference = CallAudio.Setup.mediaPreference(this)
+        if (canRetryAudio(id) && CoCGattRecovery.allowed(preference,
                 mediaPayloadLimit(channel, CallMedia.GATT), sessionAware = audioRouteV2)) {
             recordGattRecovery(id, peer)
             pinnedMedia = id to CallMedia.GATT
             stopAudio()
+        } else if (preference == CallMediaPreference.COC && canRetryAudio(id)) {
+            stopAudio(restart = true, reason = reason)
         } else {
             audioRetryBudget.stop(id)
             stopAudio(reason = reason)
@@ -2901,7 +2905,8 @@ internal class RelayService : Service() {
         val offered = nativeAudioDesired
         audioRetry?.callId?.takeIf { it != offered }?.let { stopAudio() }
         if (audioCall != null && audioCall != offered && !stoppingAudio) stopAudio()
-        else if (offered != null && audioCall == null && RelayState.current.connected) startAudio(offered)
+        else if (offered != null && audioCall == null &&
+            (RelayState.current.connected || recoveringCall?.id == offered)) startAudio(offered)
         startVisible(RelayState.current.connected)
         if (!enabled) nativeCalls.reset()
     }
