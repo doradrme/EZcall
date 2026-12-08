@@ -9,6 +9,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CocFallbackRegressionTest {
+    @Test fun coCTransmitsEachDownlinkFrameWithoutWaitingForASecondFrame() {
+        val frame = byteArrayOf(42)
+        val coc = CallAudio.DownlinkPackets(BleAudioChannel.PAYLOAD_LIMIT, supportsPairs = true, media = CallMedia.COC)
+        assertFalse(coc.paired)
+        assertEquals(96, coc.frameLimit)
+        assertArrayEquals(frame, coc.pack(listOf(frame)).single())
+        assertTrue(CallAudio.DownlinkPackets(96, supportsPairs = true, media = CallMedia.GATT).paired)
+    }
+
+    @Test fun mediaReadinessOnlyWakesTheOwningCallAndNeverBypassesRouteFailureBackoff() {
+        var ready = false
+        var attempts = 0
+        val action = Runnable { attempts++ }
+        val waiting = RelayService.ScheduledAudioRetry("call", action, mediaReady = { ready })
+        val failed = RelayService.ScheduledAudioRetry("call", action, mediaReady = null)
+        assertNull(waiting.whenMediaReady(ownsCall = true))
+        ready = true
+        assertNull(waiting.whenMediaReady(ownsCall = false))
+        assertNull(failed.whenMediaReady(ownsCall = true))
+        waiting.whenMediaReady(ownsCall = true)?.run()
+        assertEquals(1, attempts)
+    }
+
     @Test fun liveCoCLossOnlyAllowsGattForHybridWithUsablePayload() {
         val allowed = RelayService.CoCGattRecovery.Companion::allowed
         assertTrue(allowed(CallMediaPreference.HYBRID, 96, true))

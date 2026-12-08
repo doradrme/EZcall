@@ -42,7 +42,7 @@ internal class BleAudioChannel(
     private val socket: BluetoothSocket,
     private val handler: Handler,
     private val onReady: (BleAudioChannel) -> Unit,
-    private val onPacket: (BleAudioChannel, ByteArray) -> Unit,
+    private val onPacket: (BleAudioChannel, ByteArray, Long) -> Unit,
     private val onClosed: (BleAudioChannel) -> Unit
 ) {
     private class Packet(val bytes: ByteArray, val expires: Long, val onWritten: (() -> Unit)?)
@@ -102,9 +102,10 @@ internal class BleAudioChannel(
                     if (size !in MIN_PACKET..MAX_PACKET) throw IOException("Invalid CoC media length")
                     val packet = ByteArray(size)
                     input.readFully(packet)
+                    val receivedAt = SystemClock.elapsedRealtime()
                     if (receiveSlots.tryAcquire()) handler.post {
                         try {
-                            if (ready) onPacket(this, packet)
+                            if (ready) onPacket(this, packet, receivedAt)
                         } finally {
                             receiveSlots.release()
                         }
