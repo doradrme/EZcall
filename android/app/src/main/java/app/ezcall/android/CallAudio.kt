@@ -51,7 +51,8 @@ internal class CallAudio(private val context: Context, private val events: Event
         private set
 
     internal class DownlinkPackets(payloadLimit: Int, supportsPairs: Boolean, media: CallMedia = CallMedia.GATT) {
-        val paired = media != CallMedia.COC && supportsPairs && payloadLimit >= 96
+        // Pair frames so each Bluetooth delivery can replenish 40 ms of playback.
+        val paired = supportsPairs && payloadLimit >= 96
         val frameLimit = when {
             paired -> minOf(96, (payloadLimit - 2) / 2)
             media == CallMedia.COC -> minOf(96, payloadLimit)
@@ -82,6 +83,8 @@ internal class CallAudio(private val context: Context, private val events: Event
         val decodedUplink = AudioBridge.UplinkFrames()
         val receivedUplink = AtomicInteger()
         val expiredUplink = AtomicInteger()
+        var capturedDownlinkFrames = 0
+        var encodedDownlinkFrames = 0
         var encoder: Opus.Encoder? = null
         var decoder: Opus.Decoder? = null
         @Volatile var readiness = 0
@@ -270,7 +273,9 @@ internal class CallAudio(private val context: Context, private val events: Event
                 listOf(pcm)
             } else {
                 val frame = if (current.lanPcm) current.capturedHalves.collect(pcm) ?: return else pcm
+                current.capturedDownlinkFrames++
                 val frames = runCatching { current.encoder?.encode(frame) }.getOrNull() ?: return
+                current.encodedDownlinkFrames += frames.size
                 current.downlink.pack(frames)
             }
         }
@@ -319,6 +324,10 @@ internal class CallAudio(private val context: Context, private val events: Event
         if (current == null) return
         synchronized(current) {
             current.open = false
+            if (current.capturedDownlinkFrames > 0) {
+                android.util.Log.i("EzcallRelay", "Downlink codec attempt=${current.attempt}: " +
+                    "input=${current.capturedDownlinkFrames} encoded=${current.encodedDownlinkFrames}")
+            }
             current.encoder?.release()
             current.decoder?.release()
             current.encoder = null

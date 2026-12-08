@@ -4023,7 +4023,7 @@ final class RelayController: NSObject, ObservableObject {
         if session != nil, start.uplink, !uplink, activeCall?.simulated != true {
             // Confirming this route would silence the handset before the receiver can send speech.
             feedback = RelayMicrophonePermission.current == .granted
-                ? "Audio on Android" : "Allow the microphone for ezcall in iPhone Settings to talk on calls."
+                ? "Call audio unavailable" : "Allow the microphone for ezcall in iPhone Settings to talk on calls."
             return
         }
         audioCallID = id

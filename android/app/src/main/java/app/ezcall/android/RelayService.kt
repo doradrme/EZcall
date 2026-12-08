@@ -1786,6 +1786,7 @@ internal class RelayService : Service() {
             return
         }
         else if (tracked?.state == "active") {
+            audioRetryBudget.reset()
             if (audioCall == null) startAudio(id)
             else stopAudio(restart = true, retryDelayMs = 0)
         }

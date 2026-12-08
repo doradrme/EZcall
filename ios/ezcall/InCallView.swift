@@ -50,7 +50,7 @@ struct InCallView: View {
                         } else if let feedback = relay.feedback {
                             Text(ezText(feedback))
                         } else if call.connectedAt != nil && !relay.callAudioActive && !relay.callReconnecting {
-                            Text("Audio on Android").foregroundStyle(.secondary)
+                            Text("Call audio unavailable").foregroundStyle(.secondary)
                         }
                         if !relay.canEndRelayCall(call.id) {
                             Text("End this call on Android.").foregroundStyle(.secondary)

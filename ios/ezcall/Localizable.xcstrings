@@ -4295,43 +4295,43 @@
         }
       }
     },
-    "Audio on Android": {
+    "Call audio unavailable": {
       "extractionState": "manual",
       "localizations": {
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "صدای تماس روی اندروید"
+            "value": "صدای تماس در دسترس نیست"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "الصوت على أندرويد"
+            "value": "صوت المكالمة غير متاح"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Audio en Android"
+            "value": "Audio de llamada no disponible"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Audio sur Android"
+            "value": "Audio de l’appel indisponible"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Android'de ses"
+            "value": "Arama sesi kullanılamıyor"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Audio su Android"
+            "value": "Audio della chiamata non disponibile"
           }
         }
       }
