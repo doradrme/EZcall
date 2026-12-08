@@ -51,7 +51,8 @@ internal class CallAudio(private val context: Context, private val events: Event
         private set
 
     internal class DownlinkPackets(payloadLimit: Int, supportsPairs: Boolean, media: CallMedia = CallMedia.GATT) {
-        val paired = media != CallMedia.COC && supportsPairs && payloadLimit >= 96
+        // Pair frames so each Bluetooth delivery can replenish 40 ms of playback.
+        val paired = supportsPairs && payloadLimit >= 96
         val frameLimit = when {
             paired -> minOf(96, (payloadLimit - 2) / 2)
             media == CallMedia.COC -> minOf(96, payloadLimit)

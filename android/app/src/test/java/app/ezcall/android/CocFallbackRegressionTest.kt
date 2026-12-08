@@ -16,12 +16,16 @@ class CocFallbackRegressionTest {
         assertTrue(reconnected.cocRetryAfter <= 1_000L)
     }
 
-    @Test fun coCTransmitsEachDownlinkFrameWithoutWaitingForASecondFrame() {
-        val frame = byteArrayOf(42)
+    @Test fun coCPairsDownlinkFramesWhenTheReceiverSupportsIt() {
+        val first = byteArrayOf(42)
+        val second = byteArrayOf(43)
         val coc = CallAudio.DownlinkPackets(BleAudioChannel.PAYLOAD_LIMIT, supportsPairs = true, media = CallMedia.COC)
-        assertFalse(coc.paired)
+        assertTrue(coc.paired)
         assertEquals(96, coc.frameLimit)
-        assertArrayEquals(frame, coc.pack(listOf(frame)).single())
+        assertTrue(coc.pack(listOf(first)).isEmpty())
+        assertArrayEquals(Wire.AudioSeal.pair(first, second), coc.pack(listOf(second)).single())
+        val legacy = CallAudio.DownlinkPackets(BleAudioChannel.PAYLOAD_LIMIT, supportsPairs = false, media = CallMedia.COC)
+        assertArrayEquals(first, legacy.pack(listOf(first)).single())
         assertTrue(CallAudio.DownlinkPackets(96, supportsPairs = true, media = CallMedia.GATT).paired)
     }
 
