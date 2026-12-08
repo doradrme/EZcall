@@ -793,7 +793,6 @@ final class RelayController: NSObject, ObservableObject {
     private var audioReportCallID: UUID?
     private var audioReport: CallAudioReport?
     private var downlinkPacketMs = 20
-    private var reportingLANPCM = false
     @Published private(set) var muted = false
     private var canResumeCall = false
     private var supportsAudioRedirect = false
@@ -2999,7 +2998,7 @@ final class RelayController: NSObject, ObservableObject {
         callReconnecting = true
         if audioCallID == id {
             audioReport?.bluetoothWritable()
-            audioReport?.add(.linkRecovering)
+            audioReport?.beginRecovery()
         }
         pauseAudioEngine()
         pendingReadyID = nil
@@ -4126,7 +4125,6 @@ final class RelayController: NSObject, ObservableObject {
 
     private func stopAudio() {
         let stoppedCall = audioCallID
-        let offeredLanAudio = lanAudio != nil
         lanAudio?.close()
         lanAudio = nil
         pauseAudioEngine()
@@ -4140,8 +4138,7 @@ final class RelayController: NSObject, ObservableObject {
         if let stoppedCall {
             if audioReportCallID == stoppedCall {
                 audioReport?.bluetoothWritable()
-                audioReport?.finishDownlink(packetMs: reportingLANPCM ? 10 : downlinkPacketMs,
-                                            transport: reportingLANPCM ? .wifiPCM : offeredLanAudio ? .call : .ble)
+                audioReport?.finishDownlink()
                 audioReport?.add(.streamClosed)
                 if let audio = audioReport?.diagnostics {
                     UserDefaults.standard.set(["device": diagnosticIdentity(connectionTestProfile()), "audio": audio],
@@ -4150,7 +4147,6 @@ final class RelayController: NSObject, ObservableObject {
             }
             resumeSyncAfterCall()
         }
-        reportingLANPCM = false
     }
 
     private func queueBluetoothAudio(_ packet: Data, readyAt: ContinuousClock.Instant, expires: ContinuousClock.Instant) {
@@ -4177,22 +4173,19 @@ final class RelayController: NSObject, ObservableObject {
         refreshLiveStatus()
     }
 
-    private func receiveCallAudio(_ packet: Data, over transport: RelayLiveState.CallTransport) {
+    private func receiveCallAudio(_ packet: Data, over path: CallAudioReport.Transport) {
+        let transport: RelayLiveState.CallTransport = path == .wifi ? .wifi : .bluetooth
         guard handshake == .authenticated, !callReconnecting, audioSession == nil || callAudioActive,
               let audio = callAudio, let sequence = audio.receive(packet, wifi: transport == .wifi) else { return }
         let raw = audio.lanPCM && transport == .wifi
-        if raw != reportingLANPCM {
-            audioReport?.finishDownlink(packetMs: reportingLANPCM ? 10 : downlinkPacketMs,
-                                        transport: reportingLANPCM ? .wifiPCM : .ble)
-            reportingLANPCM = raw
-        }
-        audioReport?.recordDownlink(sequence, simulated: activeCall?.simulated == true)
+        let now = ContinuousClock.now
+        audioReport?.recordDownlink(sequence, transport: raw ? .wifiPCM : path, packetMs: raw ? 10 : downlinkPacketMs,
+                                    simulated: activeCall?.simulated == true, at: now)
         if activeCall?.simulated == true, testAudioEvidence.supportsEchoReport, !testAudioEvidence.receivedEcho {
             var evidence = testAudioEvidence
             evidence.recordDecoded(sequence)
             if evidence != testAudioEvidence { testAudioEvidence = evidence }
         }
-        let now = ContinuousClock.now
         if transport == .wifi { lastWiFiAudioAt = now }
         if transport.canReplaceWiFi(after: lastWiFiAudioAt?.duration(to: now)) {
             setReceivedCallTransport(transport)
@@ -5104,7 +5097,7 @@ extension RelayController: @preconcurrency CBCentralManagerDelegate, @preconcurr
         guard candidate === peripheral else { return }
         if characteristic === audioOutput {
             if error == nil, let value = characteristic.value, callMedia == nil || callMedia == .gatt {
-                receiveCallAudio(value, over: .bluetooth)
+                receiveCallAudio(value, over: .gatt)
             }
             return
         }
@@ -5152,11 +5145,13 @@ extension RelayController: @preconcurrency CBCentralManagerDelegate, @preconcurr
             }
         }, onPacket: { [weak self] packet in
             guard let self, self.callMedia == .coc else { return }
-            self.receiveCallAudio(packet, over: .bluetooth)
+            self.receiveCallAudio(packet, over: .l2cap)
         }, onWritable: { [weak self] in
             self?.flushAudioWrite()
         }, onClosed: { [weak self] in
-            self?.coc = nil
+            guard let self else { return }
+            if self.callMedia == .coc, self.audioCallID != nil { self.audioReport?.beginRecovery() }
+            self.coc = nil
         })
     }
 

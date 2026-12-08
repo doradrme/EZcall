@@ -149,16 +149,17 @@ const receiverEventFields = {
 const appleModel = value => typeof value === 'string' && /^(iPhone|iPad)\d{1,3},\d{1,3}$/.test(value);
 const softwareVersion = value => typeof value === 'string' && /^\d{1,9}(\.\d{1,9}){0,3}$/.test(value);
 const appleFirmware = value => typeof value === 'string' && /^\d{1,3}[A-Z]\d{1,6}[a-z]?$/.test(value);
-const receiverAudioEvent = choices(`microphone_tap_started microphone_tap_late microphone_muted engine_started
-    engine_start_failed session_paused route_changed link_recovering sender_audio_active audio_setup
+const receiverAudioEvent = choices(`microphone_tap_started microphone_tap_late microphone_muted microphone_input_timeout engine_started
+    engine_start_failed session_paused route_changed link_recovering audio_resumed sender_audio_active audio_setup
     bluetooth_write_paused playout downlink stream_closed`);
 const receiverAudioEventFields = {
     code: receiverAudioEvent,
     elapsed_ms: integer,
     mode: route,
-    transport: choices('ble call wifi_pcm'),
+    transport: choices('ble call gatt l2cap wifi wifi_pcm'),
+    media: choices('legacy gatt coc wifi'),
     ...fields('muted uplink wifi_pcm_offered', flag),
-    ...fields('duration_ms payload_bytes packet_ms underruns trims received missing missing_audio_ms', integer),
+    ...fields('duration_ms payload_bytes packet_ms underruns trims received missing missing_audio_ms max_arrival_gap_ms', integer),
 };
 const receiverAudioFields = {
     started_at_ms: integer,

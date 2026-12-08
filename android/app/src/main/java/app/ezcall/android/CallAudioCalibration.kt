@@ -6,7 +6,7 @@ internal class CallAudioCalibration {
         fun encode() = "${if (normal) "normal" else "redirect"}|${media.wire}"
     }
 
-    enum class Phase { IDLE, WAITING, CONNECTING, LISTENING, SPEAKING, PASSED, FAILED, UPDATE_RECEIVER }
+    enum class Phase { IDLE, WAITING, CONNECTING, LISTENING, SPEAKING, PASSED, FAILED, AUDIO_UNAVAILABLE, UPDATE_RECEIVER }
 
     var phase = Phase.IDLE
         private set
@@ -86,8 +86,8 @@ internal class CallAudioCalibration {
         uplink = false
     }
 
-    fun fail(id: String) {
-        if (callId == id && running) reset(Phase.FAILED)
+    fun fail(id: String, audioUnavailable: Boolean = false) {
+        if (callId == id && running) reset(if (audioUnavailable) Phase.AUDIO_UNAVAILABLE else Phase.FAILED)
     }
 
     private fun reset(next: Phase) {

@@ -56,4 +56,17 @@ class CallAudioCalibrationTest {
         routes.forEach { assertEquals(it, CallAudioCalibration.decode(it.encode())) }
         assertNull(CallAudioCalibration.decode("redirect|unknown"))
     }
+
+    @Test fun unavailableTelephonyAudioStopsThisTestAndAllowsAUserRetry() {
+        val test = CallAudioCalibration()
+        test.arm()
+        test.bind("call", listOf(first, second))
+        test.fail("call", audioUnavailable = true)
+        assertEquals(CallAudioCalibration.Phase.AUDIO_UNAVAILABLE, test.phase)
+        assertNull(test.route)
+        assertFalse(test.running)
+        test.arm()
+        test.bind("next-call", listOf(first, second))
+        assertEquals(first, test.route)
+    }
 }

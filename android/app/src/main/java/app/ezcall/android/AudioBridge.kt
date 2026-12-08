@@ -16,6 +16,7 @@ import kotlin.math.sin
 internal object AudioBridge {
     const val VERSION = 47
     const val HANDSET_ISOLATION_FAILED = "Android couldn't keep audio off the sending phone."
+    const val TELEPHONY_AUDIO_UNAVAILABLE = "Android doesn't expose the call audio route on this phone."
     const val SAMPLE_RATE = Opus.SAMPLE_RATE
     const val FRAME_SAMPLES = Opus.FRAME_SAMPLES
     const val FRAME_BYTES = Opus.FRAME_BYTES

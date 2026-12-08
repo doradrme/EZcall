@@ -131,6 +131,23 @@ struct AudioJitterCheck {
         precondition(uplink["encoded"] as? Int == 4 && uplink["submitted"] as? Int == 3 && uplink["expired"] as? Int == 1)
         precondition(JSONSerialization.isValidJSONObject(payload))
 
+        report.recordDownlink(1, transport: .l2cap, packetMs: 40, simulated: false, at: start)
+        report.recordDownlink(3, transport: .l2cap, packetMs: 40, simulated: false,
+                              at: start.advanced(by: .milliseconds(90)))
+        report.beginRecovery(at: start.advanced(by: .milliseconds(100)))
+        report.beginRecovery(at: start.advanced(by: .milliseconds(250)))
+        report.recordDownlink(10, transport: .gatt, packetMs: 20, simulated: false,
+                              at: start.advanced(by: .milliseconds(500)))
+        report.finishDownlink(at: start.advanced(by: .milliseconds(520)))
+        let recoveryEvents = (report.diagnostics["events"] as! [[String: Any]])
+            .filter { $0["transport"] != nil }
+        precondition(recoveryEvents.compactMap { $0["transport"] as? String } == ["l2cap", "gatt", "gatt"])
+        precondition(recoveryEvents[0]["missing_audio_ms"] as? Int == 40)
+        precondition(recoveryEvents[0]["max_arrival_gap_ms"] as? Int == 90)
+        precondition(recoveryEvents[1]["code"] as? String == "audio_resumed")
+        precondition(recoveryEvents[1]["duration_ms"] as? Int == 400)
+        precondition(recoveryEvents[2]["received"] as? Int == 1 && recoveryEvents[2]["missing"] as? Int == 0)
+
         for _ in 0..<55 { report.add(.routeChanged) }
         precondition((report.diagnostics["events"] as? [[String: Any]])?.count == 50)
 

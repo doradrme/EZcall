@@ -168,6 +168,13 @@ test('iPhone bug reports contain only bounded technical events and read back by 
         queue_samples: 92, queue_p95_ms: 5, queue_p95_capped: false, queue_max_ms: 8}};
     const report = {schema: 3, device: {role: 'iphone_receiver', model: 'iPhone15,2', os: '26.6',
         app: '0.1.38', app_build: '124'}, events: [drop], last_call_audio: audio};
+    const preview = {...report, device: {...report.device, app_build: '135'}, last_call_audio: {...audio, events: [
+        {code: 'audio_setup', elapsed_ms: 0, media: 'coc', packet_ms: 40},
+        {...audio.events[1], transport: 'l2cap', packet_ms: 40, missing_audio_ms: 80, max_arrival_gap_ms: 145},
+        {code: 'link_recovering', elapsed_ms: 2000},
+        {code: 'microphone_input_timeout', elapsed_ms: 2800},
+        {code: 'audio_resumed', elapsed_ms: 3200, transport: 'gatt', duration_ms: 1200},
+    ]}};
     const differentModel = {schema: 3, device: {...report.device, model: 'iPhone16,1', app_build: '123'}, events: []};
     const legacy = {schema: 1, profile: {device: {model: 'iPhone15,2', sdk: 36}}, journal: {}, recent_events: []};
 
@@ -178,15 +185,23 @@ test('iPhone bug reports contain only bounded technical events and read back by 
     assert.equal(await send({...report, last_call_audio: {...audio, events: [{...audio.events[0], detail: 'phone number'}]}}), 400);
     assert.equal(await send({...report, last_call_audio: {...audio, events: [...audio.events].reverse()}}), 400);
     assert.equal(await send({...report, last_call_audio: {...audio, events: Array(51).fill(audio.events[0])}}), 400);
+    for (const event of [
+        {code: 'audio_setup', elapsed_ms: 0, media: 'unknown'},
+        {code: 'audio_resumed', elapsed_ms: 0, transport: 'unknown', duration_ms: 0},
+        {code: 'downlink', elapsed_ms: 0, max_arrival_gap_ms: -1},
+    ]) {
+        assert.equal(await send({...preview, last_call_audio: {...audio, events: [event]}}), 400);
+    }
     assert.equal(await send({...report, device: {...report.device, model: 'Private device name'}}), 400);
     assert.equal(await send({...report, device: {...report.device, app_build: null}}), 400);
-    for (const item of [report, differentModel, legacy]) assert.equal(await send(item), 204);
+    for (const item of [report, differentModel, legacy, preview]) assert.equal(await send(item), 204);
     const result = await read('model=iPhone15%2C2&role=iphone_receiver');
     assert.deepEqual((await result.json()).reports, [
+        {id: 4, received: client.now, model: 'iPhone15,2', role: 'iphone_receiver', report: preview},
         {id: 1, received: client.now, model: 'iPhone15,2', role: 'iphone_receiver', report},
     ]);
     assert.deepEqual((await (await read('model=iPhone15%2C2&before=2')).json()).reports.map(row => row.report), [report]);
-    assert.deepEqual((await (await read('role=iphone_receiver')).json()).reports.map(row => row.report), [differentModel, report]);
+    assert.deepEqual((await (await read('role=iphone_receiver')).json()).reports.map(row => row.report), [preview, differentModel, report]);
     assert.equal((await read('role=invalid')).status, 400);
     assert.equal((await read('model=')).status, 400);
 });

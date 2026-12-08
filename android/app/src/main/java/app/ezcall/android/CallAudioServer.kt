@@ -165,6 +165,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 if (opened.exceptionOrNull() is HandsetIsolationException) handset.resumeHandset()
                 val reason = when {
                     opened.exceptionOrNull() is HandsetIsolationException -> AudioBridge.HANDSET_ISOLATION_FAILED
+                    next.calibrationAudioUnavailable -> AudioBridge.TELEPHONY_AUDIO_UNAVAILABLE
                     fastCapture -> "Call audio is unavailable on the receiver."
                     else -> "Call audio is on the sending phone."
                 }
@@ -222,6 +223,8 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         private var openError: String? = null
         private var reported = false
         var stage = Stage.INTERCEPT_UNAVAILABLE
+        var calibrationAudioUnavailable = false
+            private set
         private val dtmf = ArrayBlockingQueue<Char>(12)
         private val workers = mutableListOf<Thread>()
         private val echoFilter = if (allowRedirect) null else CallEchoFilter()
@@ -241,7 +244,11 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         @Volatile private var checkDone = false
 
         fun open() {
-            if (!canIntercept()) return
+            if (!canIntercept()) {
+                calibrationAudioUnavailable = calibration && audio?.mode == AudioManager.MODE_IN_CALL &&
+                    hasTelephonyDevice(AudioManager.GET_DEVICES_OUTPUTS) == false
+                return
+            }
             if (allowRedirect && !isolateHandset) {
                 stage = Stage.REDIRECT_UNAVAILABLE
                 return
@@ -1030,13 +1037,14 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         AudioManager::class.java.getMethod("isPstnCallAudioInterceptable").invoke(audio) == true
     }.getOrDefault(false)
 
+    private fun hasTelephonyDevice(flag: Int) = runCatching {
+        audio?.getDevices(flag)?.any { it.type == AudioDeviceInfo.TYPE_TELEPHONY }
+    }.getOrNull()
+
     private fun diagnostics(): ByteArray {
         val manager = audio
-        fun hasTelephony(flag: Int) = runCatching {
-            manager?.getDevices(flag)?.any { it.type == AudioDeviceInfo.TYPE_TELEPHONY }
-        }.getOrNull()
-        val tx = hasTelephony(AudioManager.GET_DEVICES_OUTPUTS)
-        val rx = hasTelephony(AudioManager.GET_DEVICES_INPUTS)
+        val tx = hasTelephonyDevice(AudioManager.GET_DEVICES_OUTPUTS)
+        val rx = hasTelephonyDevice(AudioManager.GET_DEVICES_INPUTS)
         val uid = Process.myUid()
         val identity = when (uid) {
             0 -> "root"
