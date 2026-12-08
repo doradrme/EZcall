@@ -7,6 +7,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BleSubscriptionTest {
+    @Test fun accessoryScanResponseKeepsTheMarkerWhenTheNameDoesNotFit() {
+        assertTrue(fitsAccessoryAdvertisementName("123456789"))
+        assertFalse(fitsAccessoryAdvertisementName("1234567890"))
+        assertTrue(fitsAccessoryAdvertisementName("اندر"))
+        assertFalse(fitsAccessoryAdvertisementName("اندرو"))
+        assertFalse(fitsAccessoryAdvertisementName(null))
+    }
+
     @Test fun missingAdvertisementCallbackRetriesBeforeRestartingGatt() {
         assertTrue(restartGattOnDiscoveryTimeout(serviceAdded = false, hasPeers = false, advertisingRetried = false))
         assertFalse(restartGattOnDiscoveryTimeout(serviceAdded = true, hasPeers = false, advertisingRetried = false))

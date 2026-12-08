@@ -27,13 +27,26 @@ final class PairingUITests: XCTestCase {
     }
 
     @MainActor
-    private func launch(language: String, accessibilityText: Bool = false) -> XCUIApplication {
+    func testFreshPairingOffersAccessorySetupAndCanBeCancelled() throws {
+        guard #available(iOS 18, *) else { throw XCTSkip("AccessorySetupKit requires iOS 18") }
+        let code = "xcall:v1:" + String(repeating: "A", count: 43)
+        let app = launch(language: "en", pairingCode: code)
+        XCTAssertTrue(app.buttons["Choose Android in Bluetooth"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Connect Without Accessory Setup"].exists)
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.buttons["Scan QR Code"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Choose Android in Bluetooth"].exists)
+    }
+
+    @MainActor
+    private func launch(language: String, accessibilityText: Bool = false, pairingCode: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         continueAfterFailure = false
         app.launchArguments = ["--ui-testing-offline", "-ezcall.language", language, "-ezcall.minimumSupportedBuild", "0"]
         if accessibilityText {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         }
+        if let pairingCode { app.launchEnvironment["EZCALL_UI_TEST_PAIR_CODE"] = pairingCode }
         app.launch()
         return app
     }
