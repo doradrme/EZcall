@@ -9,6 +9,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CocFallbackRegressionTest {
+    @Test fun failedCoCOfferDoesNotDelayNewLinkForTheSameReceiver() {
+        val lost = ReceiverLink("receiver").apply { cocRetryAfter = 60_000L }
+        val reconnected = ReceiverLink(lost.id)
+        assertTrue(lost.cocRetryAfter > 1_000L)
+        assertTrue(reconnected.cocRetryAfter <= 1_000L)
+    }
+
     @Test fun coCTransmitsEachDownlinkFrameWithoutWaitingForASecondFrame() {
         val frame = byteArrayOf(42)
         val coc = CallAudio.DownlinkPackets(BleAudioChannel.PAYLOAD_LIMIT, supportsPairs = true, media = CallMedia.COC)

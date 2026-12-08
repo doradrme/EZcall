@@ -4039,7 +4039,8 @@ final class RelayController: NSObject, ObservableObject {
             audioReport = CallAudioReport()
         }
         audioReport?.add(.audioSetup, details: ["uplink": uplink, "payload_bytes": max(0, payloadLimit),
-                                              "packet_ms": downlinkPacketMs, "wifi_pcm_offered": lanPCM])
+                                              "packet_ms": downlinkPacketMs, "wifi_pcm_offered": lanPCM,
+                                              "media": callMedia?.rawValue ?? "legacy"])
         do {
             let microphoneEvent: (@Sendable (Int?, ContinuousClock.Instant) -> Void)?
             if audioReport != nil {
@@ -4070,6 +4071,7 @@ final class RelayController: NSObject, ObservableObject {
             }
             let audio = try CallAudio(key: key, uplink: uplink, payloadLimit: payloadLimit,
                                       pairFrames: start.audio_pairs == true, lanPCM: lanPCM, senderDtmf: start.dtmf == true,
+                                      coc: callMedia == .coc,
                                       routeChanged: { [weak self] activation in
                 DispatchQueue.main.async {
                     guard let self, self.audioStreamID == streamID, self.audioActivation == activation,

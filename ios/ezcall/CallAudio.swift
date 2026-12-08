@@ -81,7 +81,7 @@ final class CallAudio: @unchecked Sendable {
         }
     }
 
-    init(key: Data, uplink: Bool, payloadLimit: Int, pairFrames: Bool, lanPCM: Bool, senderDtmf: Bool,
+    init(key: Data, uplink: Bool, payloadLimit: Int, pairFrames: Bool, lanPCM: Bool, senderDtmf: Bool, coc: Bool,
          routeChanged: @escaping @Sendable (UUID) -> Void,
          calibrationSpeech: (@Sendable () -> Void)? = nil,
          microphoneEvent: (@Sendable (Int?, ContinuousClock.Instant) -> Void)? = nil,
@@ -103,7 +103,7 @@ final class CallAudio: @unchecked Sendable {
             made.bitRate = rates.filter { $0 <= target }.max() ?? target
             encoder = made
         }
-        let playback = OSAllocatedUnfairLock(uncheckedState: Jitter())
+        let playback = OSAllocatedUnfairLock(uncheckedState: Jitter(coc: coc))
         self.pcm = pcm
         self.opus = opus
         self.decoder = decoder
@@ -213,7 +213,7 @@ final class CallAudio: @unchecked Sendable {
         engine.stop()
         let (underruns, trims) = playback.withLockUnchecked { buffer in
             let stats = (buffer.underruns, buffer.trims)
-            buffer = Jitter()
+            buffer.reset()
             return stats
         }
         if underruns > 0 || trims > 0 {
@@ -474,6 +474,8 @@ struct CallAudioReport {
     private var queueCount = 0
     private var queueMaximum = 0
     private var lastSequence: UInt32?
+    private var lastDownlinkArrival: ContinuousClock.Instant?
+    private var maxDownlinkGap = 0
     private var downlinkReceived = 0
     private var downlinkMissing = 0
     var encoded = 0
@@ -513,21 +515,27 @@ struct CallAudioReport {
         queueMaximum = max(queueMaximum, age)
     }
 
-    mutating func recordDownlink(_ sequence: UInt32, simulated: Bool) {
+    mutating func recordDownlink(_ sequence: UInt32, simulated: Bool, at now: ContinuousClock.Instant = .now) {
         if let lastSequence, sequence > lastSequence, !(simulated && lastSequence < 4_096 && sequence >= 4_096) {
             downlinkMissing += Int(sequence - lastSequence - 1)
         }
         lastSequence = sequence
+        if let lastDownlinkArrival {
+            maxDownlinkGap = max(maxDownlinkGap, Self.milliseconds(lastDownlinkArrival.duration(to: now)))
+        }
+        lastDownlinkArrival = now
         downlinkReceived += 1
     }
 
     mutating func finishDownlink(packetMs: Int, transport: Transport) {
         add(.downlink, details: ["transport": transport.rawValue, "packet_ms": packetMs,
                                 "received": downlinkReceived, "missing": downlinkMissing,
-                                "missing_audio_ms": downlinkMissing * packetMs])
+                                "missing_audio_ms": downlinkMissing * packetMs, "max_arrival_gap_ms": maxDownlinkGap])
         downlinkReceived = 0
         downlinkMissing = 0
         lastSequence = nil
+        lastDownlinkArrival = nil
+        maxDownlinkGap = 0
     }
 
     private var uplinkQueueP95: Int {
@@ -566,7 +574,8 @@ struct Jitter {
     private var samples = [Float]()
     private var head = 0
     private var lowLatency = false
-    private var start = CallAudio.frameLength * 3
+    private let coc: Bool
+    private var start: Int
     private var primed = false
     private var stable = 0
     private var needsFade = false
@@ -576,11 +585,18 @@ struct Jitter {
     private(set) var underruns = 0
     private(set) var trims = 0
 
+    init(coc: Bool = false) {
+        self.coc = coc
+        start = CallAudio.frameLength * (coc ? 6 : 3)
+    }
+
     private var count: Int { samples.count - head }
     private var frameLength: Int { lowLatency ? LANPCM.frameSamples : CallAudio.frameLength }
-    private var minimum: Int { frameLength * (lowLatency ? 2 : 3) }
-    private var maximum: Int { frameLength * 6 }
-    private var limit: Int { frameLength * (lowLatency ? 7 : 9) }
+    private var minimum: Int { frameLength * (lowLatency ? 2 : coc ? 6 : 3) }
+    private var maximum: Int { frameLength * (!lowLatency && coc ? 12 : 6) }
+    private var limit: Int { frameLength * (lowLatency ? 7 : coc ? 15 : 9) }
+
+    mutating func reset() { self = Jitter(coc: coc) }
 
     mutating func setLowLatency(_ enabled: Bool) {
         guard enabled != lowLatency else { return }

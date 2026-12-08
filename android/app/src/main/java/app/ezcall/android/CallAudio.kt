@@ -124,10 +124,11 @@ internal class CallAudio(private val context: Context, private val events: Event
         endStream(reason, restoreHandset = restoreHandset)
     }
 
-    fun setReceiverReady(readiness: Int) = post {
+    fun setReceiverReady(readiness: Int, silenceHandset: Boolean = false) = post {
         val current = link ?: return@post
-        val audio = stream ?: return@post
-        synchronized(audio) {
+        val audio = stream
+        if (audio == null && !silenceHandset) return@post
+        if (audio != null) synchronized(audio) {
             audio.readiness = readiness
             audio.activeReadiness = 0
             audio.downlink.reset()
@@ -136,7 +137,8 @@ internal class CallAudio(private val context: Context, private val events: Event
             audio.decodedUplink.clear()
         }
         try {
-            AudioBridge.write(current.output, AudioBridge.RECEIVER_READY, AudioBridge.tagged(readiness))
+            val payload = if (silenceHandset) byteArrayOf(AudioBridge.SILENCE_HANDSET_ON_PAUSE) else ByteArray(0)
+            AudioBridge.write(current.output, AudioBridge.RECEIVER_READY, AudioBridge.tagged(readiness, payload))
         } catch (_: IOException) {
             drop(current)
         }

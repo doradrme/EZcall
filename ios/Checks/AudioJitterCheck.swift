@@ -79,6 +79,15 @@ struct AudioJitterCheck {
         }
         precondition(buffer.underruns == 5)
 
+        var coc = Jitter(coc: true)
+        push(&coc, frames: 5)
+        precondition(pull(&coc).allSatisfy { $0 == 0 })
+        push(&coc, frames: 1)
+        precondition(pull(&coc, frames: 6).last == 0.5 && coc.underruns == 0)
+        coc.reset()
+        push(&coc, frames: 5)
+        precondition(pull(&coc).allSatisfy { $0 == 0 })
+
         var burst = Jitter()
         push(&burst, frames: 3)
         _ = pull(&burst)
