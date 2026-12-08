@@ -50,9 +50,13 @@ internal class CallAudio(private val context: Context, private val events: Event
     @Volatile var status = Status.NONE
         private set
 
-    internal class DownlinkPackets(payloadLimit: Int, supportsPairs: Boolean) {
-        val paired = supportsPairs && payloadLimit >= 96
-        val frameLimit = if (paired) minOf(96, (payloadLimit - 2) / 2) else payloadLimit
+    internal class DownlinkPackets(payloadLimit: Int, supportsPairs: Boolean, media: CallMedia = CallMedia.GATT) {
+        val paired = media != CallMedia.COC && supportsPairs && payloadLimit >= 96
+        val frameLimit = when {
+            paired -> minOf(96, (payloadLimit - 2) / 2)
+            media == CallMedia.COC -> minOf(96, payloadLimit)
+            else -> payloadLimit
+        }
         private var pending: ByteArray? = null
 
         fun pack(frames: List<ByteArray>): List<ByteArray> {
@@ -87,7 +91,7 @@ internal class CallAudio(private val context: Context, private val events: Event
 
     fun connect(launch: Boolean) = post { ensureLink(launch) }
 
-    fun begin(callId: String, attempt: Int, payloadLimit: Int, supportsPairs: Boolean, normal: Boolean,
+    fun begin(callId: String, attempt: Int, payloadLimit: Int, media: CallMedia, supportsPairs: Boolean, normal: Boolean,
               trial: RealCallAudioTest.Trial?, lanPcm: Boolean, calibration: Boolean = false) = post {
         endStream(null)
         val current = ensureLink(launch = true)
@@ -96,7 +100,7 @@ internal class CallAudio(private val context: Context, private val events: Event
             return@post
         }
         val fastCapture = lanPcm && trial == null
-        stream = Stream(callId, attempt, DownlinkPackets(payloadLimit, supportsPairs), fastCapture)
+        stream = Stream(callId, attempt, DownlinkPackets(payloadLimit, supportsPairs, media), fastCapture)
         try {
             val mode = if (normal) AudioBridge.MODE_IN_CALL else AudioBridge.MODE_REDIRECT
             val payload = when {

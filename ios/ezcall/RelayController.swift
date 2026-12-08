@@ -149,6 +149,20 @@ private final class RelayCoC: NSObject, @preconcurrency StreamDelegate {
         }
     }
 
+    private func cancelDeadline() {
+        deadline?.cancel()
+        deadline = nil
+    }
+
+    func waitForWritable() {
+        guard bound, !closed, pending == nil, !output.hasSpaceAvailable, deadline == nil else { return }
+        armDeadline(.milliseconds(500))
+    }
+
+    func stopWaitingForWritable() {
+        if bound && pending == nil { cancelDeadline() }
+    }
+
     func send(_ packet: Data) -> Bool {
         guard writable, let frame = CoCAudioFrames.encode(packet) else { return false }
         pending = frame
@@ -160,7 +174,7 @@ private final class RelayCoC: NSObject, @preconcurrency StreamDelegate {
     func close() {
         guard !closed else { return }
         closed = true
-        deadline?.cancel()
+        cancelDeadline()
         pending = nil
         receivedProof.removeAll()
         incoming = CoCAudioFrames()
@@ -187,7 +201,7 @@ private final class RelayCoC: NSObject, @preconcurrency StreamDelegate {
         if offset == pending.count {
             self.pending = nil
             offset = 0
-            if bound { deadline?.cancel() }
+            if bound { cancelDeadline() }
         }
     }
 
@@ -205,7 +219,7 @@ private final class RelayCoC: NSObject, @preconcurrency StreamDelegate {
                 guard difference == 0 else { fail(); return }
                 receivedProof.removeAll()
                 bound = true
-                deadline?.cancel()
+                cancelDeadline()
                 didBind()
             }
             if closed { return }
@@ -226,7 +240,10 @@ private final class RelayCoC: NSObject, @preconcurrency StreamDelegate {
             readAvailable()
         } else if event.contains(.hasSpaceAvailable) {
             writePending()
-            if writable { onWritable() }
+            if writable {
+                stopWaitingForWritable()
+                onWritable()
+            }
         }
     }
 }
@@ -2365,7 +2382,10 @@ final class RelayController: NSObject, ObservableObject {
         self.muted = muted
         callAudio?.muted = muted
         audioReport?.add(.microphoneMuted, details: ["muted": muted])
-        if muted { pendingAudioWrites.removeAll(keepingCapacity: true) }
+        if muted {
+            pendingAudioWrites.removeAll(keepingCapacity: true)
+            coc?.stopWaitingForWritable()
+        }
     }
 
     func callAudioSession(_ active: Bool) {
@@ -2423,6 +2443,7 @@ final class RelayController: NSObject, ObservableObject {
             self.microphoneInputTimeout = nil
             self.callAudioActive = false
             self.pendingAudioWrites.removeAll(keepingCapacity: true)
+            self.coc?.stopWaitingForWritable()
             self.lastWiFiAudioAt = nil
             self.setReceivedCallTransport(nil)
             self.audioReport?.add(.microphoneInputTimedOut)
@@ -2446,6 +2467,7 @@ final class RelayController: NSObject, ObservableObject {
         }
         callAudio?.stop()
         pendingAudioWrites.removeAll(keepingCapacity: true)
+        coc?.stopWaitingForWritable()
         audioWriteTimer?.cancel()
         audioWriteTimer = nil
         nextAudioWriteAt = .now
@@ -4198,6 +4220,7 @@ final class RelayController: NSObject, ObservableObject {
         guard !pendingAudioWrites.isEmpty else { return }
         guard useCoC ? coc?.writable == true : audioChannel != nil && peripheral.canSendWriteWithoutResponse else {
             audioReport?.bluetoothBlocked(at: now)
+            if useCoC { coc?.waitForWritable() }
             return
         }
         audioReport?.bluetoothWritable(at: now)

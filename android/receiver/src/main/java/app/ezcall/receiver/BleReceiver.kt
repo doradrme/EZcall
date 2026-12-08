@@ -639,7 +639,7 @@ internal class BleReceiver(
         coc?.close()
         coc = BleAudioChannel(socket, handler, onReady = { channel ->
             if (coc === channel && !send(JSONObject().put("type", BleAudioChannel.BOUND).put("id", id))) channel.close()
-        }, onPacket = { channel, packet ->
+        }, onPacket = { channel, packet, _ ->
             if (coc === channel && ready && audioMedia == CallMedia.COC) {
                 testLog()?.count(AudioTestMetric.DOWNLINK_RECEIVED)
                 audio(packet)

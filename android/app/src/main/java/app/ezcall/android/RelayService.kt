@@ -227,7 +227,7 @@ internal class RelayService : Service() {
     private var automaticUplinkConfirmed = false
     private var automaticBothHeard = false
     private var failedAudioTrial: Int? = null
-    private var audioRetry: Pair<String, Runnable>? = null
+    private var audioRetry: ScheduledAudioRetry? = null
     private val audioRetryBudget = AudioRetryBudget(maxRetries = 2)
     private var restartAudioAfterStop = false
     private var stoppingAudio = false
@@ -682,7 +682,12 @@ internal class RelayService : Service() {
                 onReady = ::authenticated,
                 onAudioAvailabilityChanged = {
                     sendCapabilities(it.id)
-                    if (usingNativeCalls) refreshNativeCalls(force = true, recipient = it.id)
+                    val retry = audioRetry
+                    val action = retry?.whenMediaReady(owner.owns(retry.callId, it.id))
+                    if (action != null) {
+                        clearAudioRetry()
+                        action.run()
+                    } else if (usingNativeCalls) refreshNativeCalls(force = true, recipient = it.id)
                 },
                 onCoCLost = ::coCLost,
                 onRequest = ::handleRequest,
@@ -1029,7 +1034,7 @@ internal class RelayService : Service() {
             calibration.fail(id)
             RelayState.set(RelayState.current)
         }
-        if (audioRetry?.first == id) clearAudioRetry()
+        if (audioRetry?.callId == id) clearAudioRetry()
         if (pinnedMedia?.first == id) pinnedMedia = null
         if (cocRecovery?.call == id) cocRecovery = null
         if (manualMediaRetry == id) manualMediaRetry = null
@@ -2012,7 +2017,7 @@ internal class RelayService : Service() {
 
     private fun startAudio(id: String) {
         val audio = callAudio ?: return
-        if (owner.claim?.call != id || audioRetry?.first == id) return
+        if (owner.claim?.call != id || audioRetry?.callId == id) return
         clearAudioRetry()
         if (!supportsPstnCallAudio() || !CallAudio.Setup.enabled(this) || handsetAudioCall == id) {
             transport?.sendToAudio(PhoneData.packet("audio_stop", id).put("message", HANDSET_AUDIO_MESSAGE))
@@ -2059,14 +2064,15 @@ internal class RelayService : Service() {
         }
         val fixed = if (testing) calibration.route else peer?.let { UplinkHealth.calibration(this, it.id) }
         val allowHybridRecovery = peer != null && channel.supportsAudioRouteV2() && canRetryAudio(id)
-        val media = fixed?.media ?: CoCGattRecovery.selectForAttempt(preference, pinned, channel.coCReady(),
+        fun selectMedia() = fixed?.media ?: CoCGattRecovery.selectForAttempt(preference, pinned, channel.coCReady(),
             mediaPayloadLimit(channel, CallMedia.GATT), wifiMediaSupported(channel), allowHybridRecovery)
+        val media = selectMedia()
         val payloadLimit = mediaPayloadLimit(channel, media)
         if (media == null || payloadLimit == 0) {
             if (canRetryAudio(id)) {
                 if (audioRetryBudget.reserve(id)) {
                     sendAudioState(id, retrying = true)
-                    scheduleAudioRetry(id)
+                    scheduleAudioRetry(id, mediaReady = { mediaPayloadLimit(channel, selectMedia()) > 0 })
                 } else fallBackToSenderAudio(id, unavailableMedia(media, preference))
             }
             return
@@ -2102,7 +2108,7 @@ internal class RelayService : Service() {
         // Reserve the BLE indication slot for call setup while the component opens the SIM route.
         channel.setAudioActive(true)
         awaitAudioRoute(AUDIO_SETUP_TIMEOUT_MS)
-        audio.begin(id, audioAttempt, payloadLimit, supportsPairs = channel.supportsAudioPairs(),
+        audio.begin(id, audioAttempt, payloadLimit, media, supportsPairs = channel.supportsAudioPairs(),
             normal = plan.normal, trial = trial, lanPcm = media == CallMedia.WIFI && channel.supportsLanPcm(),
             calibration = testing)
         startVisible(RelayState.current.connected)
@@ -2411,7 +2417,11 @@ internal class RelayService : Service() {
         fun reset() { callId = null }
     }
 
-    private fun scheduleAudioRetry(id: String, delayMs: Long = AUDIO_RETRY_MS) {
+    internal class ScheduledAudioRetry(val callId: String, val action: Runnable, private val mediaReady: (() -> Boolean)?) {
+        fun whenMediaReady(ownsCall: Boolean): Runnable? = action.takeIf { ownsCall && mediaReady?.invoke() == true }
+    }
+
+    private fun scheduleAudioRetry(id: String, delayMs: Long = AUDIO_RETRY_MS, mediaReady: (() -> Boolean)? = null) {
         clearAudioRetry()
         val retry = Runnable {
             audioRetry = null
@@ -2423,12 +2433,12 @@ internal class RelayService : Service() {
                 startAudio(id)
             }
         }
-        audioRetry = id to retry
+        audioRetry = ScheduledAudioRetry(id, retry, mediaReady)
         handler.postDelayed(retry, delayMs)
     }
 
     private fun clearAudioRetry() {
-        audioRetry?.second?.let(handler::removeCallbacks)
+        audioRetry?.action?.let(handler::removeCallbacks)
         audioRetry = null
     }
 
@@ -2873,7 +2883,7 @@ internal class RelayService : Service() {
             }
         }
         val offered = nativeAudioDesired
-        audioRetry?.first?.takeIf { it != offered }?.let { stopAudio() }
+        audioRetry?.callId?.takeIf { it != offered }?.let { stopAudio() }
         if (audioCall != null && audioCall != offered && !stoppingAudio) stopAudio()
         else if (offered != null && audioCall == null && RelayState.current.connected) startAudio(offered)
         startVisible(RelayState.current.connected)
@@ -3237,15 +3247,14 @@ internal class RelayService : Service() {
         }
     }
 
-    private fun receiveAudio(packet: ByteArray) {
+    private fun receiveAudio(packet: ByteArray, receivedAt: Long = SystemClock.elapsedRealtime()) {
         val loopback = simulatedAudio
         if (loopback == null) {
-            if (callAudio?.receive(packet) == true) {
+            if (callAudio?.receive(packet, receivedAt) == true) {
                 noteAudioPath(if (pinnedMedia?.second == CallMedia.COC) AudioPathEvidence.COC_UPLINK
                     else AudioPathEvidence.BLE_UPLINK)
             }
         } else {
-            val receivedAt = SystemClock.elapsedRealtime()
             handler.post {
                 if (simulatedAudio !== loopback) return@post
                 val log = RelayState.testLog
@@ -3253,6 +3262,7 @@ internal class RelayService : Service() {
                 if (log?.count(AudioTestMetric.UPLINK_RECEIVED) == 1) {
                     log.add("Sender first microphone packet reached ${pinnedMedia?.second?.wire}: bytes=${packet.size} handler=${now - receivedAt}ms")
                 }
+                if (now - receivedAt >= AudioBridge.LIVE_QUEUE_MS) return@post
                 val frame = loopback.open(packet) ?: run {
                     log?.count(AudioTestMetric.UPLINK_REJECTED)
                     log?.record(ReceiverTestStep.UPLINK_REJECTED)

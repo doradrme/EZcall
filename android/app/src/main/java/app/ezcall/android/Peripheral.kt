@@ -76,7 +76,7 @@ internal class Peripheral(
     private val onAudioAvailabilityChanged: (ReceiverLink) -> Unit,
     private val onCoCLost: (ReceiverLink) -> Unit,
     private val onRequest: (ReceiverLink, JSONObject) -> Unit,
-    private val onAudio: (ByteArray) -> Unit,
+    private val onAudio: (ByteArray, Long) -> Unit,
     private val onDisconnect: (ReceiverLink) -> Unit,
     private val onAdvertising: () -> Unit,
     private val onError: (String) -> Unit,
@@ -400,7 +400,7 @@ internal class Peripheral(
                 // Audio skips the main thread. Packets that arrive before authentication are ignored.
                 val connection = audioPeer
                 if (audioActive && audioMedia == CallMedia.GATT && connection?.device == device && connection.ready && !connection.closing &&
-                    !preparedWrite && offset == 0) onAudio(input)
+                    !preparedWrite && offset == 0) onAudio(input, callbackAt)
                 if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
                 return
             }
@@ -899,9 +899,9 @@ internal class Peripheral(
                     if (connection.coc === channel && connection.cocBound && !connection.closing) {
                         connection.link?.let(onAudioAvailabilityChanged)
                     }
-                }, onPacket = { channel, packet ->
+                }, onPacket = { channel, packet, receivedAt ->
                     if (connection.coc === channel && connection.cocBound && audioPeer === connection &&
-                        audioActive && audioMedia == CallMedia.COC && !connection.closing) onAudio(packet)
+                        audioActive && audioMedia == CallMedia.COC && !connection.closing) onAudio(packet, receivedAt)
                 }, onClosed = { channel ->
                     if (connection.coc === channel) {
                         val wasBound = connection.cocBound
