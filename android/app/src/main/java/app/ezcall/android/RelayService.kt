@@ -376,11 +376,12 @@ internal class RelayService : Service() {
                 audioCommitted = true
                 audioPathEvidence.clear()
                 if (cocRecovery?.call == id) cocRecovery = null
-                audioRetryBudget.routeActive(id)
+                val stableAt = SystemClock.elapsedRealtime() + AUDIO_ROUTE_STABLE_MS
+                audioRetryBudget.routeActive(id, stableAt)
                 activeAudioRoute = route
                 val plan = routePlan
                 rememberRouteAt = if (plan?.canRemember == true && plan.normal == (mode == AudioBridge.MODE_IN_CALL))
-                    SystemClock.elapsedRealtime() + AUDIO_ROUTE_STABLE_MS else Long.MAX_VALUE
+                    stableAt else Long.MAX_VALUE
                 automaticUplinkConfirmed = UplinkHealth.confirmed(this@RelayService, redirect = mode == AudioBridge.MODE_REDIRECT)
                 val hearingMode = if (mode == AudioBridge.MODE_REDIRECT) RealCallAudioTest.Mode.REDIRECT else RealCallAudioTest.Mode.NORMAL
                 automaticBothHeard = UplinkHealth.heard(this@RelayService, hearingMode) == RealCallAudioTest.Result.BOTH
@@ -444,19 +445,19 @@ internal class RelayService : Service() {
                     }
                 }
                 if (reason == AudioBridge.HANDSET_ISOLATION_FAILED) {
-                    sendAudioState(callId, reason)
+                    fallBackToSenderAudio(callId, reason)
                     return@post
                 }
                 if ((restart || failed) && canRetryAudio(callId)) {
+                    val plan = routePlan?.takeIf { failed && routeFailed && it.callId == callId }
+                    val alternate = plan?.alternate()
+                    if (plan?.canRemember == true) {
+                        UplinkHealth.recordFailedAutomaticRoute(this@RelayService, plan.normal, alternate != null)
+                    }
                     if (!audioRetryBudget.reserve(callId)) {
                         fallBackToSenderAudio(callId)
                         return@post
                     }
-                    val plan = routePlan?.takeIf { failed && routeFailed && it.callId == callId }
-                    if (plan?.canRemember == true) {
-                        UplinkHealth.forgetFailedAutomaticRoute(this@RelayService, plan.normal)
-                    }
-                    val alternate = plan?.alternate()
                     if (alternate != null) {
                         routePlan = alternate
                         Log.i("EzcallRelay", "Trying the other SIM audio route after an Android route failure")
@@ -488,13 +489,16 @@ internal class RelayService : Service() {
             val readyAt = SystemClock.elapsedRealtime()
             val expires = readyAt + if (lanPcm) LanPcm.QUEUE_MS else AudioBridge.LIVE_QUEUE_MS
             handler.post {
+                val id = audioCall ?: return@post
                 if (audioCommitted && audioPublished && attempt == audioAttempt && readiness == audioReadiness &&
-                    audioCall != handsetAudioCall) {
+                    id != handsetAudioCall) {
                     val queued = if (pinnedMedia?.second == CallMedia.WIFI) {
                         if (lanPcmNegotiated && !lanPcm) false else lanAudio?.send(packet, expires) == true
                     } else sendBluetoothAudio(packet, expires)
-                    if (queued && readyAt >= rememberRouteAt && UplinkHealth.canLearnRoute(
-                            audioPathEvidence.any { it.direction == "downlink_sent" },
+                    if (!queued) return@post
+                    val downlinkSubmitted = audioPathEvidence.any { it.direction == "downlink_sent" }
+                    if (downlinkSubmitted) audioRetryBudget.downlink(id, readyAt)
+                    if (readyAt >= rememberRouteAt && UplinkHealth.canLearnRoute(downlinkSubmitted,
                             audioPathEvidence.any { it.direction == "uplink_received" },
                             automaticUplinkConfirmed, automaticBothHeard)) {
                         rememberRouteAt = Long.MAX_VALUE
@@ -1996,7 +2000,7 @@ internal class RelayService : Service() {
         audioPublished = false
         val plan = routePlan?.takeIf { it.callId == id } ?:
             CallAudioRoute.initial(id, !supportsHandsetAudioIsolation() || CallAudio.Setup.normalCallMode(this), trial?.mode,
-                Build.MODEL, Build.VERSION.INCREMENTAL, UplinkHealth.lastAutomaticRouteIsNormal(this)).also {
+                Build.MODEL, Build.VERSION.INCREMENTAL, UplinkHealth.preferredAutomaticRouteIsNormal(this)).also {
                 routePlan = it
                 RelayState.lastAudioDelivery = null
                 RelayState.lastUplinkReception = null
@@ -2248,6 +2252,7 @@ internal class RelayService : Service() {
         RelayState.realAudioTest.trial?.callId != id
 
     private fun fallBackToSenderAudio(id: String, message: String = "Audio stopped. Continue the call on the sending phone.") {
+        audioRetryBudget.stop(id)
         callAudio?.end(restoreHandset = true)
         reportAudioSetup(message)
         sendAudioState(id, message)
@@ -2258,18 +2263,21 @@ internal class RelayService : Service() {
         private var callId: String? = null
         private var retries = 0
         private var fellBack = false
+        private var stableAt = Long.MAX_VALUE
 
         fun start(id: String): Boolean {
             if (callId != id) {
                 callId = id
                 retries = 0
                 fellBack = false
+                stableAt = Long.MAX_VALUE
             }
             return !fellBack
         }
 
         fun reserve(id: String): Boolean {
             if (!start(id)) return false
+            stableAt = Long.MAX_VALUE
             if (retries == maxRetries) {
                 fellBack = true
                 return false
@@ -2278,8 +2286,15 @@ internal class RelayService : Service() {
             return true
         }
 
-        fun routeActive(id: String) {
-            if (callId == id && !fellBack) retries = 0
+        fun routeActive(id: String, stableAt: Long) {
+            if (callId == id && !fellBack && retries > 0) this.stableAt = stableAt
+        }
+
+        fun downlink(id: String, now: Long) {
+            if (callId == id && !fellBack && now >= stableAt) {
+                retries = 0
+                stableAt = Long.MAX_VALUE
+            }
         }
 
         fun stop(id: String) {

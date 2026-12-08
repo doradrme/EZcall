@@ -2,6 +2,7 @@ package app.ezcall.android
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
@@ -13,6 +14,17 @@ class UplinkCheckTest {
         assertFalse(UplinkHealth.canLearnRoute(false, true, true, false))
         assertTrue(UplinkHealth.canLearnRoute(true, true, true, false))
         assertTrue(UplinkHealth.canLearnRoute(true, false, false, true))
+    }
+
+    @Test fun nextCallUsesTheOtherRouteAfterAConfirmedAndroidRouteFailure() {
+        val both = RealCallAudioTest.Result.BOTH
+        val oneWay = RealCallAudioTest.Result.THIRD_PHONE_ONLY
+        assertEquals(false, UplinkHealth.preferredAutomaticRoute(true, true, both, null))
+        assertEquals(true, UplinkHealth.preferredAutomaticRoute(false, false, null, both))
+        assertEquals(false, UplinkHealth.preferredAutomaticRoute(true, null, oneWay, both))
+        assertEquals(true, UplinkHealth.preferredAutomaticRoute(false, null, both, oneWay))
+        assertEquals(false, UplinkHealth.preferredAutomaticRoute(false, null, both, both))
+        assertNull(UplinkHealth.preferredAutomaticRoute(null, null, oneWay, oneWay))
     }
 
     private val frameMs = 20L
