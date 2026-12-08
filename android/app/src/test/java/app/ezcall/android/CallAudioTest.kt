@@ -21,6 +21,14 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 class CallAudioTest {
+    @Test fun onlyAReceiverPauseCanRequestHandsetSilence() {
+        val hold = byteArrayOf(AudioBridge.SILENCE_HANDSET_ON_PAUSE)
+        assertTrue(AudioBridge.pauseKeepsHandsetSilent(0, hold))
+        assertFalse(AudioBridge.pauseKeepsHandsetSilent(0, byteArrayOf()))
+        assertThrows(IllegalArgumentException::class.java) { AudioBridge.pauseKeepsHandsetSilent(1, hold) }
+        assertThrows(IllegalArgumentException::class.java) { AudioBridge.pauseKeepsHandsetSilent(0, byteArrayOf(2)) }
+    }
+
     @Test fun captureSilencingMustPersistInTheSameReadinessGeneration() {
         val silence = CaptureSilence()
         assertFalse(silence.failed(1, silenced = true, now = 100L))

@@ -91,9 +91,15 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                     }
                     AudioBridge.RECEIVER_READY -> {
                         val (readiness, extra) = requireNotNull(AudioBridge.untag(payload))
-                        require(extra.isEmpty())
+                        val keepSilent = AudioBridge.pauseKeepsHandsetSilent(readiness, extra)
                         synchronized(this) {
-                            if (owner === media) owner?.setReceiverReady(readiness)
+                            if (owner === media) {
+                                if (keepSilent && supportsHandsetAudioIsolation()) {
+                                    runCatching { handset.keepSilentUntilIdle() }
+                                        .onFailure { log("Could not fully silence handset during Bluetooth recovery: ${it.javaClass.simpleName}") }
+                                }
+                                owner?.setReceiverReady(readiness)
+                            }
                         }
                     }
                     AudioBridge.PCM, AudioBridge.WIFI_UPLINK_PCM -> AudioBridge.untag(payload)?.let { (readiness, frame) ->
@@ -406,7 +412,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 track?.pause()
                 track?.flush()
             }
-            handset.resumeHandset()
+            handset.pauseRelay()
         }
 
         private fun collectEvidence(): String? {
@@ -903,6 +909,16 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             restore()
         }
 
+        fun pauseRelay() {
+            if (idleCheck == null) {
+                resumeHandset()
+            } else {
+                audio?.let(::releaseRedirect)
+                runCatching { silence(muteMic = true) }
+                    .onFailure { log("Could not keep handset silent: ${it.javaClass.simpleName}") }
+            }
+        }
+
         fun activate(redirect: Boolean): Int {
             val manager = checkNotNull(audio)
             if (redirect) {
@@ -919,14 +935,14 @@ class CallAudioServer private constructor(private val token: ByteArray) {
 
         fun silence(muteMic: Boolean) {
             val manager = checkNotNull(audio)
+            mutePlayback()
             if (muteMic) {
                 if (!manager.isMicrophoneMute) {
                     manager.isMicrophoneMute = true
                     micMutedByRelay = true
                 }
                 check(microphoneMuted()) { "Handset microphone mute did not take effect" }
-            }
-            mutePlayback()
+            } else restoreMicrophone(manager)
             log(if (muteMic) "Handset microphone muted during call relay"
                 else "In-call audio: left handset microphone state unchanged")
         }

@@ -14,7 +14,7 @@ import kotlin.math.sin
 // Loopback protocol between the relay and the call audio component that runs as the shell user.
 // Both sides prove the shared token before any audio flows. Messages are type, 16-bit length, payload.
 internal object AudioBridge {
-    const val VERSION = 46
+    const val VERSION = 47
     const val HANDSET_ISOLATION_FAILED = "Android couldn't keep audio off the sending phone."
     const val SAMPLE_RATE = Opus.SAMPLE_RATE
     const val FRAME_SAMPLES = Opus.FRAME_SAMPLES
@@ -32,6 +32,7 @@ internal object AudioBridge {
     const val STOP = 0x12
     const val RESTORE_HANDSET: Byte = 1
     const val RECEIVER_READY = 0x13
+    const val SILENCE_HANDSET_ON_PAUSE: Byte = 1
     const val START_TRIAL = 0x14
     const val TRIAL_MODE = 0x15
     const val ROUTE_ACTIVE = 0x16
@@ -74,6 +75,12 @@ internal object AudioBridge {
         val restore = payload.singleOrNull() == RESTORE_HANDSET
         require(payload.isEmpty() || restore)
         return restore
+    }
+
+    fun pauseKeepsHandsetSilent(readiness: Int, payload: ByteArray): Boolean {
+        val keepSilent = readiness == 0 && payload.singleOrNull() == SILENCE_HANDSET_ON_PAUSE
+        require(payload.isEmpty() || keepSilent)
+        return keepSilent
     }
     private const val DTMF_COMPONENT_PEAK = 1_802
     private val random = SecureRandom()
