@@ -28,7 +28,7 @@ enum RelayWire {
     static let codePrefix = "xcall:v1:"
     static let readyCapabilities = [
         "type": "ready", "unpair": "1", "audio_pairs": "1", "call_progress": "1",
-        "audio_route_v2": "1", "lan_audio": "1", "lan_pcm_10": "1", "call_controls": "1",
+        "audio_route_v2": "1", "audio_calibration": "1", "lan_audio": "1", "lan_pcm_10": "1", "call_controls": "1",
         "call_ownership": "1", "ping_reply": "1", "sms_tombstones": "1", "sms_lan_v1": "1", "audio_coc_v2": "1"
     ]
 

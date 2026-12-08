@@ -70,7 +70,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             while (true) {
                 val (message, payload) = AudioBridge.read(input)
                 when (message) {
-                    AudioBridge.START, AudioBridge.START_TRIAL -> {
+                    AudioBridge.START, AudioBridge.START_TRIAL, AudioBridge.START_CALIBRATION -> {
                         val (attempt, request) = requireNotNull(AudioBridge.untag(payload))
                         require(attempt > 0)
                         val trial = if (message == AudioBridge.START_TRIAL) requireNotNull(AudioBridge.readTrial(request)) else null
@@ -78,7 +78,8 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                         require(trial != null || request.size == 1 || fastCapture)
                         val mode = trial?.second ?: request.firstOrNull()?.toInt()
                         require(mode == AudioBridge.MODE_IN_CALL || mode == AudioBridge.MODE_REDIRECT)
-                        owner = start(output, attempt, mode == AudioBridge.MODE_REDIRECT, trial?.first, fastCapture)
+                        owner = start(output, attempt, mode == AudioBridge.MODE_REDIRECT, trial?.first, fastCapture,
+                            message == AudioBridge.START_CALIBRATION)
                     }
                     AudioBridge.STOP -> {
                         val restore = AudioBridge.stopRestoresHandset(payload)
@@ -143,8 +144,9 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         }
     }
 
-    private fun start(output: DataOutputStream, attempt: Int, redirect: Boolean, trialId: Int?, fastCapture: Boolean): Media? {
-        val next = Media(output, attempt, redirect, trialId, fastCapture)
+    private fun start(output: DataOutputStream, attempt: Int, redirect: Boolean, trialId: Int?, fastCapture: Boolean,
+                      calibration: Boolean): Media? {
+        val next = Media(output, attempt, redirect, trialId, fastCapture, calibration)
         synchronized(this) {
             media?.close()
             media = null
@@ -188,7 +190,8 @@ class CallAudioServer private constructor(private val token: ByteArray) {
 
     @SuppressLint("InlinedApi") // Redirection uses telephony devices opened only on Android 13 and later.
     private inner class Media(private val output: DataOutputStream, private val attempt: Int,
-                              val allowRedirect: Boolean, private val trialId: Int?, private val fastCapture: Boolean) {
+                              val allowRedirect: Boolean, private val trialId: Int?, private val fastCapture: Boolean,
+                              private val calibration: Boolean) {
         @Volatile private var running = true
         private val isolateHandset = supportsHandsetAudioIsolation()
         private val holdHandsetSilence = fastCapture && isolateHandset
@@ -734,7 +737,8 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         }
 
         private fun settle(): Boolean {
-            val until = SystemClock.elapsedRealtime() + CHECK_SETTLE_MS
+            val until = if (calibration) readyAt + CallAudioCalibration.SPEAK_AT_MS
+                else SystemClock.elapsedRealtime() + CHECK_SETTLE_MS
             while (running && receiverReady && SystemClock.elapsedRealtime() < until) Thread.sleep(50)
             return running && receiverReady
         }

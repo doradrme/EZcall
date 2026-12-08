@@ -61,6 +61,7 @@ internal class ReceiverAudio(
     private val onTestStep: ((ReceiverTestStep) -> Unit)? = null,
     private val onTestDetail: ((String) -> Unit)? = null,
     private val onTestPlayedPacket: ((Long) -> Unit)? = null,
+    private val onCalibrationSpeech: (() -> Unit)? = null,
     private val testLog: AudioTestLog? = null,
     private val echoSequence: Long? = null,
     paired: Boolean = false
@@ -247,6 +248,7 @@ internal class ReceiverAudio(
         var empty = 0
         var patched = 0
         var previousRaw = false
+        var nextCalibrationReport = 0L
         try {
             while (running) {
                 val head = sink.playbackHeadPosition.toLong() and 0xFFFF_FFFFL
@@ -274,6 +276,7 @@ internal class ReceiverAudio(
                     Thread.sleep(wait.coerceIn(2, 8))
                     continue
                 }
+                var decodedAudio = false
                 val pcm = when (val tick = buffer.next(atDeadline = pending <= Opus.FRAME_SAMPLES / 4, now = now)) {
                     is SpeechTick.Frame -> {
                         if (tick.raw != previousRaw) concealment.reset()
@@ -284,6 +287,7 @@ internal class ReceiverAudio(
                             concealment.gap()?.also { patched++ }
                         } else {
                             decoded++
+                            decodedAudio = true
                             concealment.audio(real)
                         }
                     }
@@ -311,6 +315,11 @@ internal class ReceiverAudio(
                     offset += count
                 }
                 writtenSamples += offset / 2
+                if (onCalibrationSpeech != null && decodedAudio && offset == pcm.size &&
+                    now >= nextCalibrationReport && PcmLevel.read(pcm).rms >= 240) {
+                    nextCalibrationReport = now + 1_000
+                    onCalibrationSpeech()
+                }
             }
         } finally {
             onTestDetail?.invoke("Live AudioTrack: decoded=$decoded empty=$empty repaired=$patched samples=$writtenSamples")

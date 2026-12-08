@@ -148,7 +148,7 @@ class MainActivity : AppCompatActivity() {
         LINK(R.string.ez_pair_phones, R.string.s_ui_connection_intro, R.string.s_ui_guide_help_pairing),
         SHARING(R.string.s_sharing, R.string.s_guide_choose_access, R.string.s_ui_guide_help_sharing),
         AUDIO(R.string.s_call_audio, R.string.s_audio_two_way_required, R.string.s_ui_guide_help_audio),
-        CALL_TEST(R.string.s_real_audio_title, R.string.s_redesign_real_call_intro, R.string.s_real_audio_instructions);
+        CALL_TEST(R.string.s_real_audio_title, R.string.s_calibration_intro, R.string.s_calibration_intro);
 
         val needsPstnAudio get() = this == AUDIO || this == CALL_TEST
 
@@ -1352,18 +1352,15 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton(R.string.s_ui_help_done, null).show()
     }
 
-    private data class TestDisplay(
-        val report: TestCallReport?,
-        val canSimulate: Boolean,
-        val realTrial: RealCallAudioTest.Trial?
-    )
+    private data class TestDisplay(val report: TestCallReport?, val canSimulate: Boolean)
 
     private fun currentTestDisplay() = TestDisplay(RelayState.testCall,
-        RelayState.current.connected && RelayState.simulateCall != null, RelayState.realAudioTest.trial)
+        RelayState.current.connected && RelayState.simulateCall != null)
 
     private fun startAudioTest() {
-        val test = currentTestDisplay()
-        if (test.realTrial != null) openRealAudioTest() else chooseAudioTest(test)
+        val calibration = RelayState.calibration
+        if (calibration.running || calibration.phase == CallAudioCalibration.Phase.WAITING) openRealAudioTest()
+        else chooseAudioTest(currentTestDisplay())
     }
 
     private fun closeTestRun() {
@@ -1694,7 +1691,8 @@ class MainActivity : AppCompatActivity() {
         val rootGranted: Boolean,
         val hasTestReport: Boolean,
         val normalCallMode: Boolean,
-        val mediaPreference: CallMediaPreference
+        val mediaPreference: CallMediaPreference,
+        val calibratedRoute: CallAudioCalibration.Route?
     ) {
         val shizuku get() = method == CallAudio.Setup.Method.SHIZUKU
     }
@@ -1712,7 +1710,8 @@ class MainActivity : AppCompatActivity() {
             paired || (configured && LocalAdb.hasKey()),
             CallAudio.Setup.method(this),
             setupAudioError, rootGranted,
-            RelayState.testCall != null, CallAudio.Setup.normalCallMode(this), CallAudio.Setup.mediaPreference(this))
+            RelayState.testCall != null, CallAudio.Setup.normalCallMode(this), CallAudio.Setup.mediaPreference(this),
+            relay.receivers.singleOrNull { it.connected }?.let { UplinkHealth.calibration(this, it.id) })
         if (shownAudio == display) return
         shownAudio = display
         val networkSetup = detail == Detail.NETWORK_SETUP
@@ -1763,12 +1762,22 @@ class MainActivity : AppCompatActivity() {
                 panel.addView(textButton(getString(R.string.s_ui_ready_methods), ::openAudioSetup)
                     .apply { isEnabled = !display.busy }, space(top = 8))
             }
-            if (supportsPstn) {
+            if (display.calibratedRoute != null) {
+                val mode = getString(if (display.calibratedRoute.normal) R.string.s_audio_mode_normal else R.string.s_real_audio_redirect)
+                val path = when (display.calibratedRoute.media) {
+                    CallMedia.GATT -> getString(R.string.s_calibration_gatt)
+                    CallMedia.COC -> getString(R.string.s_audio_media_coc)
+                    CallMedia.WIFI -> getString(R.string.s_audio_media_wifi)
+                }
+                val saved = settingsRow(R.drawable.ic_link, getString(R.string.s_calibration_saved),
+                    getString(R.string.s_calibration_saved_detail, mode, path), action = ::openRealAudioTest)
+                panel.addView(surfaceCard(saved.view), space(top = 12))
+            } else if (supportsPstn) {
                 val media = settingsRow(R.drawable.ic_link, getString(R.string.s_audio_media),
                     getString(mediaLabel(display.mediaPreference)), enabled = !display.busy, action = ::chooseCallMedia)
                 panel.addView(surfaceCard(media.view), space(top = 12))
             }
-            if (supportsHandsetAudioIsolation()) addAudioMode(panel, display)
+            if (supportsHandsetAudioIsolation() && display.calibratedRoute == null) addAudioMode(panel, display)
             if (display.hasTestReport) panel.addView(textButton(getString(R.string.s_test_report), ::openReport), space(top = 8))
             return
         }
@@ -1832,15 +1841,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private data class GuideTestDisplay(
-        val trial: RealCallAudioTest.Trial?,
-        val redirect: RealCallAudioTest.Result?,
-        val normal: RealCallAudioTest.Result?,
-        val sharingReady: Boolean,
-        val connected: Boolean,
-        val relayStarting: Boolean,
-        val connectionMessage: String?,
-        val bluetoothOff: Boolean,
-        val audio: CallAudio.Status?
+        val phase: CallAudioCalibration.Phase,
+        val route: CallAudioCalibration.Route?,
+        val ready: Boolean
     )
 
     private fun renderGuideAudio() {
@@ -1852,10 +1855,8 @@ class MainActivity : AppCompatActivity() {
         if (step == Step.AUDIO) {
             guideAudioStatus?.text = setupAudioError?.let(::getString)?.takeUnless { audioBusy } ?: audioTitle()
             if (!audioBusy && liveAudio() == CallAudio.Status.TWO_WAY) {
-                setGuideAction(R.string.s_ui_finish_guide, action = ::finishGuide)
-                guideAction.addView(textButton(getString(R.string.s_real_audio_title)) {
-                    moveTo(Step.CALL_TEST)
-                }, space(top = 8))
+                setGuideAction(R.string.s_real_audio_title, action = ::openRealAudioTest)
+                guideAction.addView(textButton(getString(R.string.s_ui_finish_guide), ::finishGuide), space(top = 8))
             } else {
                 setGuideAction(R.string.s_setup_audio, canContinue = !audioBusy, action = ::openAudioSetup)
                 guideAction.addView(textButton(getString(R.string.s_guide_skip_audio), ::finishGuide), space(top = 8))
@@ -1863,78 +1864,43 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val panel = guideTestPanel ?: return
-        val test = RelayState.realAudioTest
-        val trial = test.trial
-        val redirect = realAudioTestResult(RealCallAudioTest.Mode.REDIRECT)
-        val normal = UplinkHealth.heard(this, RealCallAudioTest.Mode.NORMAL)
-        val recommended = RealCallAudioTest.recommendation(redirect, normal)
-        val relay = RelayState.current
-        val connectionMessage = connectionIssue?.let(::getString) ?: relay.detail?.let(::senderNotice)
-        val display = GuideTestDisplay(trial, redirect, normal, callSharingReady(), relay.connected,
-            relayStarting, connectionMessage, relay.waitingForBluetooth, liveAudio())
+        val calibration = RelayState.calibration
+        val phase = calibration.phase
+        val ready = !audioBusy && RelayState.current.connected && liveAudio() == CallAudio.Status.TWO_WAY && callSharingReady()
+        val display = GuideTestDisplay(phase, calibration.route, ready)
         if (shownGuideTest == display) return
         shownGuideTest = display
         panel.removeAllViews()
-        val waiting = trial == null && redirect == null && normal == null &&
-            display.sharingReady && display.connected && display.audio == CallAudio.Status.TWO_WAY
-        if (waiting) {
-            panel.addView(row().apply {
-                gravity = Gravity.CENTER
-                background = rounded(color(MaterialR.attr.colorSurfaceContainerLow), 18)
-                minimumHeight = dp(36)
-                setPaddingRelative(dp(13), dp(6), dp(13), dp(6))
-                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-                addView(View(this@MainActivity).apply {
-                    background = rounded(color(androidx.appcompat.R.attr.colorPrimary), 3)
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                }, LinearLayout.LayoutParams(dp(6), dp(6)).apply { marginEnd = dp(8) })
-                addView(text(getString(R.string.s_redesign_test_waiting), R.style.TextAppearance_ezcall_TitleSmall,
-                    color(MaterialR.attr.colorOnSurfaceVariant)))
-            }, centered(top = 0))
-        } else if (trial != null || redirect != null || normal != null) {
-            panel.addView(body(realAudioTestSummary(trial)).apply {
+        val message = when (phase) {
+            CallAudioCalibration.Phase.IDLE -> if (ready) null else R.string.s_real_audio_setup
+            CallAudioCalibration.Phase.WAITING -> R.string.s_real_audio_dial
+            CallAudioCalibration.Phase.CONNECTING -> R.string.s_calibration_connecting
+            CallAudioCalibration.Phase.LISTENING -> R.string.s_calibration_listen
+            CallAudioCalibration.Phase.SPEAKING -> R.string.s_calibration_speak
+            CallAudioCalibration.Phase.PASSED -> R.string.s_calibration_passed
+            CallAudioCalibration.Phase.FAILED -> R.string.s_calibration_failed
+            CallAudioCalibration.Phase.UPDATE_RECEIVER -> R.string.s_calibration_update_receiver
+        }
+        message?.let {
+            panel.addView(body(getString(it)).apply {
                 gravity = Gravity.CENTER
                 accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             }, space())
         }
-        when {
-            trial != null -> setGuideAction(if (trial.ended) R.string.s_real_audio_answer else R.string.s_guide_audio_test_details,
-                action = ::openRealAudioTest)
-            recommended != null -> {
-                val normalMode = recommended == RealCallAudioTest.Mode.NORMAL
-                val mode = getString(if (normalMode) R.string.s_audio_mode_normal else R.string.s_audio_mode_auto)
-                panel.addView(body(getString(R.string.s_guide_audio_test_recommended, mode)).apply { gravity = Gravity.CENTER }, space(top = 12))
-                setGuideAction(getString(R.string.s_guide_audio_test_use, mode)) {
-                    CallAudio.Setup.setNormalCallMode(this, normalMode)
-                    finishGuide()
-                }
-                guideAction.addView(textButton(getString(R.string.s_guide_audio_test_retry), ::openRealAudioTest), space(top = 8))
-                return
+        when (phase) {
+            CallAudioCalibration.Phase.IDLE, CallAudioCalibration.Phase.UPDATE_RECEIVER ->
+                setGuideAction(R.string.s_calibration_start, ready, ::armAudioCalibration)
+            CallAudioCalibration.Phase.PASSED -> {
+                setGuideAction(R.string.s_ui_finish_guide, action = ::finishGuide)
+                guideAction.addView(textButton(getString(R.string.s_guide_audio_test_retry), ::armAudioCalibration), space(top = 8))
             }
-            !display.sharingReady -> {
-                panel.addView(body(getString(R.string.s_audio_enable_call_sharing)).apply { gravity = Gravity.CENTER }, space(top = 12))
-                setGuideAction(R.string.s_guide_audio_test_sharing) { moveTo(Step.SHARING) }
+            CallAudioCalibration.Phase.FAILED -> {
+                setGuideAction(R.string.s_connection_report, action = ::sendConnectionReport)
+                guideAction.addView(textButton(getString(R.string.s_guide_audio_test_retry), ::armAudioCalibration)
+                    .apply { isEnabled = ready }, space(top = 8))
             }
-            !display.connected -> {
-                val message = display.connectionMessage ?: getString(R.string.s_audio_connect_receiver)
-                panel.addView(body(message).apply { gravity = Gravity.CENTER }, space(top = 12))
-                val action = if (display.bluetoothOff) R.string.s_turn_on_bluetooth else R.string.s_reconnect
-                setGuideAction(action, !display.relayStarting) {
-                    if (!PairedReceivers.exists(this)) moveTo(Step.LINK)
-                    ensureBluetooth()
-                }
-            }
-            display.audio != CallAudio.Status.TWO_WAY -> setGuideAction(R.string.s_setup_audio, action = ::openAudioSetup)
-            redirect == null || normal == null -> setGuideAction(R.string.s_guide_audio_test_details, action = ::openRealAudioTest)
-            else -> {
-                panel.addView(body(getString(R.string.s_guide_audio_test_unclear)).apply { gravity = Gravity.CENTER }, space(top = 12))
-                setGuideAction(R.string.s_guide_audio_test_retry, action = ::openRealAudioTest)
-            }
+            else -> setGuideAction(R.string.s_real_audio_cancel, action = RelayService.Companion::cancelAudioCalibration)
         }
-        guideAction.addView(textButton(getString(R.string.s_ui_finish_guide)) {
-            test.cancel()
-            finishGuide()
-        }, space(top = 8))
     }
 
     private fun addAudioMode(panel: LinearLayout, display: AudioDisplay) {
@@ -1994,111 +1960,22 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun realAudioTestSummary(trial: RealCallAudioTest.Trial?): String = when {
-        trial?.ended == true -> getString(R.string.s_real_audio_answer)
-        trial?.callId != null -> getString(R.string.s_real_audio_in_call)
-        trial != null -> getString(R.string.s_real_audio_dial) + "\n\n" +
-            getString(R.string.s_real_audio_waiting, audioTrialMode(trial.mode))
-        else -> RealCallAudioTest.Mode.entries.joinToString("\n") { mode ->
-            "${audioTrialMode(mode)} · ${realAudioModeResult(mode)}"
-        }
-    }
-
-    private fun realAudioModeResult(mode: RealCallAudioTest.Mode): String {
-        val result = realAudioTestResult(mode)
-        return getString(result?.let(::audioTrialResult) ?: R.string.s_real_audio_untested)
-    }
-
-    private fun realAudioTestResult(mode: RealCallAudioTest.Mode) =
-        if (mode == RealCallAudioTest.Mode.REDIRECT && !supportsHandsetAudioIsolation())
-            RealCallAudioTest.Result.UNAVAILABLE else UplinkHealth.heard(this, mode)
-
     private fun callSharingReady() = Feature.CALLS.active(this) && Feature.CONTROL.active(this)
 
-    private fun realAudioTestInstructions() = getString(R.string.s_real_audio_instructions, getString(R.string.s_real_audio_dial))
+    private fun realAudioTestInstructions() = getString(R.string.s_calibration_help, getString(R.string.s_real_audio_dial))
 
     private fun openRealAudioTest() {
-        val test = RelayState.realAudioTest
-        val trial = test.trial
-        val dialog = ModalSheetBuilder(this).setTitle(R.string.s_real_audio_title)
-        when {
-            trial == null -> {
-                val available = !audioBusy && RelayState.current.connected && liveAudio() == CallAudio.Status.TWO_WAY && callSharingReady()
-                if (!available) {
-                    dialog.setMessage(R.string.s_real_audio_setup).setPositiveButton(android.R.string.ok, null).show()
-                    return
-                }
-                showTestOptions(R.string.s_real_audio_title) { picker ->
-                    addView(body(realAudioTestInstructions()).apply {
-                        setPaddingRelative(dp(12), 0, dp(12), dp(12))
-                    }, space())
-                    RealCallAudioTest.Mode.entries.forEach { mode ->
-                        val available = mode == RealCallAudioTest.Mode.NORMAL || supportsHandsetAudioIsolation()
-                        addView(settingsRow(R.drawable.ic_call, audioTrialMode(mode), realAudioModeResult(mode), enabled = available) {
-                            picker.dismiss()
-                            armRealAudioTest(mode)
-                        }.view, space())
-                    }
-                }
-            }
-            !trial.ended -> {
-                dialog.setMessage(realAudioTestSummary(trial))
-                    .setNeutralButton(R.string.s_real_audio_cancel) { _, _ ->
-                        if (test.trial?.id == trial.id) test.cancel()
-                        renderAudio()
-                        renderTest()
-                    }
-                    .setPositiveButton(android.R.string.ok, null).show()
-            }
-            trial.matched -> {
-                val results = RealCallAudioTest.Result.entries.filter { it != RealCallAudioTest.Result.UNAVAILABLE }
-                dialog.setTitle(getString(R.string.s_real_audio_result_title, audioTrialMode(trial.mode)))
-                    .setItems(results.map { getString(audioTrialResult(it)) }.toTypedArray()) { _, which ->
-                        saveRealAudioResult(trial.id, results[which])
-                    }
-                    .setNegativeButton(R.string.ez_cancel, null).show()
-            }
-            else -> {
-                dialog.setMessage(getString(R.string.s_real_audio_unavailable_detail, audioTrialMode(trial.mode)))
-                    .setPositiveButton(android.R.string.ok) { _, _ ->
-                        saveRealAudioResult(trial.id, RealCallAudioTest.Result.UNAVAILABLE)
-                    }
-                    .setNegativeButton(R.string.ez_cancel, null).show()
-            }
-        }
+        saveStep(Step.CALL_TEST)
+        if (detail == Detail.GUIDE) renderPage() else showDetail(Detail.GUIDE)
     }
 
-    private fun armRealAudioTest(mode: RealCallAudioTest.Mode) {
+    private fun armAudioCalibration() {
         if (runCatching { getSystemService(TelecomManager::class.java).isInCall }.getOrDefault(true)) {
             ModalSheetBuilder(this).setTitle(R.string.s_real_audio_title)
                 .setMessage(R.string.s_real_audio_end_first).setPositiveButton(android.R.string.ok, null).show()
             return
         }
-        RelayState.realAudioTest.arm(mode)
-        renderAudio()
-        renderTest()
-        testPanel?.let { panel -> panel.post { scroll.smoothScrollTo(0, panel.top) } }
-    }
-
-    private fun saveRealAudioResult(id: Int, result: RealCallAudioTest.Result) {
-        val mode = RelayState.realAudioTest.record(id, result) ?: return
-        UplinkHealth.saveHeard(this, mode, result)
-        ConnectionJournal.record(this, ConnectionJournal.Code.AUDIO_GUIDED_RESULT,
-            "route=${mode.name.lowercase()}, guided=true, result=${result.name.lowercase()}, trial=$id")
-        renderAudio()
-        renderTest()
-    }
-
-    private fun audioTrialMode(mode: RealCallAudioTest.Mode): String = getString(
-        if (mode == RealCallAudioTest.Mode.NORMAL) R.string.s_audio_mode_normal else R.string.s_real_audio_redirect
-    )
-
-    private fun audioTrialResult(result: RealCallAudioTest.Result): Int = when (result) {
-        RealCallAudioTest.Result.BOTH -> R.string.s_real_audio_both
-        RealCallAudioTest.Result.RECEIVER_ONLY -> R.string.s_real_audio_receiver_only
-        RealCallAudioTest.Result.THIRD_PHONE_ONLY -> R.string.s_real_audio_third_only
-        RealCallAudioTest.Result.NEITHER -> R.string.s_real_audio_neither
-        RealCallAudioTest.Result.UNAVAILABLE -> R.string.s_real_audio_unavailable
+        RelayService.armAudioCalibration()
     }
 
     private fun LinearLayout.addManualEchoConfirmation(test: TestCallReport) {

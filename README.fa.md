@@ -16,7 +16,7 @@
 
 سرور ایزی‌کال آیفونِ جفت‌شده را هنگام تماس ورودی با PushKit اپل بیدار می‌کند و گزارش‌های فنی را با تأیید شما دریافت می‌کند. در هر سه برنامه می‌توانید نتیجهٔ آزمون اتصال را بفرستید. فرستندهٔ اندروید گزارش جداگانهٔ دستگاه هم دارد. صدای تماس، پیامک و مخاطبان مستقیم بین گوشی‌ها منتقل می‌شوند.
 
-[download-sender]: https://github.com/ehsatn/EZcall/releases/download/android-sender-0.1.67/ezcall-sender-0.1.67-release.apk
+[download-sender]: https://github.com/ehsatn/EZcall/releases/download/android-sender-0.1.68/ezcall-sender-0.1.68-release.apk
 [download-receiver]: https://github.com/ehsatn/EZcall/releases/download/android-0.1.66-0.1.45/ezcall-receiver-0.1.45-release.apk
 [join-testflight]: https://testflight.apple.com/join/gRnJCZ5E
 
@@ -24,7 +24,7 @@
 
 | دستگاه | فایل | پیش‌نیاز |
 | --- | --- | --- |
-| اندروید دارای سیم‌کارت | [فرستنده ۰٫۱٫۶۷ · APK][download-sender] | اندروید ۸ یا بالاتر، قابلیت تماس و پشتیبانی از اعلان حضور با بلوتوث کم‌مصرف (BLE). انتقال صدای تماس سیم‌کارت به اندروید ۱۳ یا بالاتر و سخت‌افزار سازگار نیاز دارد. |
+| اندروید دارای سیم‌کارت | [فرستنده ۰٫۱٫۶۸ · APK][download-sender] | اندروید ۸ یا بالاتر، قابلیت تماس و پشتیبانی از اعلان حضور با بلوتوث کم‌مصرف (BLE). انتقال صدای تماس سیم‌کارت به اندروید ۱۳ یا بالاتر و سخت‌افزار سازگار نیاز دارد. |
 | گوشی اندرویدی دوم | [گیرنده ۰٫۱٫۴۵ · APK][download-receiver] | اندروید ۱۰ یا بالاتر و BLE |
 | آیفون | [پیوستن به EasyCall Relay در TestFlight][join-testflight] | iOS ۱۶ یا بالاتر و برنامهٔ TestFlight |
 

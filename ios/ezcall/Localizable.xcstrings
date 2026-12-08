@@ -4825,6 +4825,9 @@
         }
       }
     },
+    "Call audio setup passed. You can hang up.": {"localizations":{"fa":{"stringUnit":{"state":"translated","value":"تنظیم صدا موفق بود. می‌توانید تماس را پایان دهید."}}}},
+    "Listen now. Ask the person on the third phone to speak.": {"localizations":{"fa":{"stringUnit":{"state":"translated","value":"حالا گوش کنید. از طرف مقابل بخواهید با گوشی سوم صحبت کند."}}}},
+    "Speak into this phone now. Pause between sentences, then ask the other person to reply.": {"localizations":{"fa":{"stringUnit":{"state":"translated","value":"حالا با این گوشی صحبت کنید. بین جمله‌ها مکث کنید و بعد از طرف مقابل بخواهید جواب بدهد."}}}},
     "Call audio is on this phone.": {
       "extractionState": "manual",
       "localizations": {

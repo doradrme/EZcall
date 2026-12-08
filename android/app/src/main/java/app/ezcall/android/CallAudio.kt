@@ -88,7 +88,7 @@ internal class CallAudio(private val context: Context, private val events: Event
     fun connect(launch: Boolean) = post { ensureLink(launch) }
 
     fun begin(callId: String, attempt: Int, payloadLimit: Int, supportsPairs: Boolean, normal: Boolean,
-              trial: RealCallAudioTest.Trial?, lanPcm: Boolean) = post {
+              trial: RealCallAudioTest.Trial?, lanPcm: Boolean, calibration: Boolean = false) = post {
         endStream(null)
         val current = ensureLink(launch = true)
         if (current == null) {
@@ -104,7 +104,12 @@ internal class CallAudio(private val context: Context, private val events: Event
                 fastCapture -> byteArrayOf(mode.toByte(), 1)
                 else -> byteArrayOf(mode.toByte())
             }
-            AudioBridge.write(current.output, if (trial == null) AudioBridge.START else AudioBridge.START_TRIAL,
+            val command = when {
+                calibration -> AudioBridge.START_CALIBRATION
+                trial != null -> AudioBridge.START_TRIAL
+                else -> AudioBridge.START
+            }
+            AudioBridge.write(current.output, command,
                 AudioBridge.tagged(attempt, payload))
         } catch (_: IOException) {
             drop(current)

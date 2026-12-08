@@ -1,0 +1,14 @@
+<resources>
+    <string name="s_calibration_intro">Set up both directions of call audio with one live call to a third phone.</string>
+    <string name="s_calibration_start">Start automatic setup</string>
+    <string name="s_calibration_help">%1$s\n\nKeep this Sender away from the conversation. Follow the listening and speaking prompts on the Receiver. Keep the call open while ezcall checks available paths.</string>
+    <string name="s_calibration_connecting">Testing a call audio path. Keep the call open.</string>
+    <string name="s_calibration_listen">Listen on the Receiver. Ask the person on the third phone to speak for several seconds.</string>
+    <string name="s_calibration_speak">Speak into the Receiver now. Pause between sentences, then ask the other person to reply.</string>
+    <string name="s_calibration_passed">Both directions passed. This audio path is saved for this phone pair. You can hang up.</string>
+    <string name="s_calibration_failed">Automatic setup could not verify two-way audio on this phone. Send a diagnostic report or try again.</string>
+    <string name="s_calibration_saved">Saved call audio path</string>
+    <string name="s_calibration_saved_detail">%1$s · %2$s. Tap to run setup again.</string>
+    <string name="s_calibration_gatt">Bluetooth GATT</string>
+    <string name="s_calibration_update_receiver">Update the receiving phone’s ezcall app to use automatic setup. Regular calling is still available.</string>
+</resources>
