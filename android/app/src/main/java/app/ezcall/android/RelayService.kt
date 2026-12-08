@@ -2099,7 +2099,7 @@ internal class RelayService : Service() {
                 RelayState.lastUplinkReception = null
                 RelayState.lastAudioSetup = null
             }
-        Log.i("EzcallRelay", "Opening ${if (plan.normal) "Normal" else "Redirect"} SIM audio")
+        Log.i("EzcallRelay", "Opening ${if (plan.normal) "Normal" else "Redirect"} SIM audio over ${media.wire}")
         audioPathEvidence.clear()
         activeAudioRoute = null
         ConnectionJournal.record(this, ConnectionJournal.Code.AUDIO_ATTEMPT,

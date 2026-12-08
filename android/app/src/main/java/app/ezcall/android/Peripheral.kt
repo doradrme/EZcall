@@ -100,7 +100,6 @@ internal class Peripheral(
     private var openedAt = 0L
     private val peers = linkedMapOf<BluetoothDevice, Peer>()
     private val accessoryBondAttempts = mutableSetOf<String>()
-    private val cocRetryAfter = mutableMapOf<String, Long>()
     private val disconnecting = mutableMapOf<BluetoothDevice, Peer>()
     @Volatile private var outstanding: Transmission? = null
     @Volatile private var audioPeer: Peer? = null
@@ -591,8 +590,10 @@ internal class Peripheral(
     }
 
     fun prepareCoC() {
-        cocRetryAfter.clear()
-        peers.values.toList().forEach(::offerCoC)
+        peers.values.toList().forEach { connection ->
+            connection.link?.cocRetryAfter = 0L
+            offerCoC(connection)
+        }
     }
 
     fun selectMedia(media: CallMedia) {
@@ -847,6 +848,7 @@ internal class Peripheral(
             if (!connection.cocBound && connection.coc != null && !connection.closing &&
                 message.optString("id") == connection.cocOfferID) {
                 connection.cocBound = true
+                trace("L2CAP audio channel bound")
                 if (connection.coc?.ready == true) connection.link?.let(onAudioAvailabilityChanged)
             }
             return
@@ -861,8 +863,8 @@ internal class Peripheral(
     private fun offerCoC(connection: Peer) {
         if (Build.VERSION.SDK_INT < 29 || !connection.supportsCoC || !connection.ready || connection.closing ||
             connection.cocListener != null || connection.coc != null) return
-        val receiver = connection.link?.id ?: return
-        if (SystemClock.elapsedRealtime() < (cocRetryAfter[receiver] ?: 0L)) return
+        val link = connection.link ?: return
+        if (SystemClock.elapsedRealtime() < link.cocRetryAfter) return
         // QR pairs the apps without an OS bond. CoC authenticates with the GATT-issued key instead.
         val listener = runCatching { manager.adapter?.listenUsingInsecureL2capChannel() }.getOrNull() ?: return
         connection.cocListener = listener
@@ -871,7 +873,7 @@ internal class Peripheral(
         val token = ByteArray(BleAudioChannel.TOKEN_BYTES).also(SecureRandom()::nextBytes)
         val offer = JSONObject().put("type", BleAudioChannel.OFFER).put("id", offerID).put("psm", listener.psm)
             .put("token", Base64.encodeToString(token, Base64.NO_WRAP))
-        if (!sendTo(receiver, offer)) {
+        if (!sendTo(link.id, offer)) {
             connection.cocListener = null
             connection.cocOfferID = null
             runCatching { listener.close() }
@@ -919,7 +921,6 @@ internal class Peripheral(
     }
 
     private fun closeCoC(connection: Peer) {
-        if (connection.cocOfferID != null && !connection.cocBound) deferCoC(connection)
         runCatching { connection.cocListener?.close() }
         connection.cocListener = null
         val channel = connection.coc
@@ -930,7 +931,8 @@ internal class Peripheral(
     }
 
     private fun deferCoC(connection: Peer) {
-        connection.link?.id?.let { cocRetryAfter[it] = SystemClock.elapsedRealtime() + 60_000L }
+        // A failed offer on the old GATT link must not delay audio on a new authenticated link.
+        connection.link?.cocRetryAfter = SystemClock.elapsedRealtime() + 60_000L
     }
 
     private fun adopt(device: BluetoothDevice, how: String): Peer {
