@@ -46,7 +46,11 @@ class ConnectionCheckTest {
                     diagnostic = true) { true }
                 assertNotNull(ConnectionCheck.report())
                 start()
+                ConnectionCheck.reply(UUID.randomUUID().toString())
+                assertEquals(pingId, ConnectionCheck.pendingRequestId)
+                assertNull(ConnectionCheck.report())
                 ConnectionCheck.reply(pingId)
+                assertNull(ConnectionCheck.pendingRequestId)
                 assertNotNull(ConnectionCheck.report())
                 ConnectionCheck.reset()
                 assertNull(ConnectionCheck.report())

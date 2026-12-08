@@ -242,7 +242,6 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             for (attempt in 0..10) {
                 val mode = audio?.mode
                 if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_CALL_REDIRECT) {
-                    if (holdHandsetSilence && record == null) handset.keepSilentUntilIdle()
                     if (record == null) {
                         stage = Stage.DOWNLINK_OPEN
                         openTelephonyDownlink()
@@ -404,7 +403,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 track?.pause()
                 track?.flush()
             }
-            handset.pause()
+            handset.resumeHandset()
         }
 
         private fun collectEvidence(): String? {
@@ -432,15 +431,15 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             if (detail != null) runCatching { send(AudioBridge.AUDIO_EVIDENCE, detail.toByteArray(Charsets.UTF_8)) }
         }
 
-        private fun mediaFailed(stage: Stage, message: String, error: Throwable, routeFailed: Boolean = true) {
+        private fun mediaFailed(stage: Stage, message: String, error: Throwable, routeFailed: Boolean = true,
+                                expectedReadiness: Int? = null) {
             if (!running) return
             val evidence = synchronized(this@CallAudioServer) {
-                if (!running || failed) return
+                if (!running || failed || expectedReadiness != null && readiness != expectedReadiness) return
                 failed = true
                 this.stage = stage
                 val detail = collectEvidence()
                 pauseRelay()
-                if (message == AudioBridge.HANDSET_ISOLATION_FAILED) handset.resumeHandset()
                 detail
             }
             log("$message: ${error.javaClass.simpleName}")
@@ -452,7 +451,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             val frame = ByteArray(if (fastCapture) LanPcm.FRAME_BYTES else AudioBridge.FRAME_BYTES)
             val captureClock = PcmCaptureClock()
             var checkCaptureAt = 0L
-            var silencedSince: Long? = null
+            val captureSilence = CaptureSilence()
             var lastTrialMode: Int? = null
             var echoLogged = false
             val frameMs = frame.size * 500L / AudioBridge.SAMPLE_RATE
@@ -474,20 +473,18 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                     lastDownlinkAt = SystemClock.elapsedRealtime()
                     val activeReadiness = readiness
                     if (!running || activeReadiness == 0) {
-                        silencedSince = null
+                        captureSilence.reset()
                         stats.flush()
                         continue
                     }
                     val now = SystemClock.elapsedRealtime()
                     if (now >= checkCaptureAt) {
                         checkCaptureAt = now + 250
-                        if (input.activeRecordingConfiguration?.isClientSilenced == true) {
-                            val since = silencedSince ?: now
-                            silencedSince = since
-                            if (now - since >= 750) {
-                                mediaFailed(Stage.CAPTURE, "Android stopped capturing call audio.", IllegalStateException("PSTN capture silenced"))
-                            }
-                        } else silencedSince = null
+                        if (captureSilence.failed(activeReadiness, input.activeRecordingConfiguration?.isClientSilenced == true, now)) {
+                            mediaFailed(Stage.CAPTURE, "Android stopped capturing call audio.",
+                                IllegalStateException("PSTN capture silenced"), expectedReadiness = activeReadiness)
+                            continue
+                        }
                         if (trialId != null && now - readyAt >= CHECK_SETTLE_MS) {
                             val mode = probeMode()
                             if (mode != null && mode != lastTrialMode && relaying()) {
@@ -499,7 +496,8 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                     if (readiness == activeReadiness && captureClock.isStale(capturedAt, now)) {
                         if (captureClock.isStalled(now)) {
                             mediaFailed(Stage.CAPTURE_STALLED, "Android could not keep telephony capture current.",
-                                IOException("Downlink capture delivered stale audio"), routeFailed = false)
+                                IOException("Downlink capture delivered stale audio"), routeFailed = false,
+                                expectedReadiness = activeReadiness)
                         }
                         continue
                     }
@@ -959,11 +957,6 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             }.onFailure { log("Couldn't restore handset call volume: ${it.javaClass.simpleName}") }
         }
 
-        fun pause() {
-            if (idleCheck == null) restore()
-            else audio?.let(::releaseRedirect)
-        }
-
         private fun releaseRedirect(manager: AudioManager) {
             redirected = false
             if (!ownsMode) return
@@ -1130,6 +1123,28 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 kept = kept.drop(maxOf(1, kept.size / 8))
             }
         }
+    }
+}
+
+internal class CaptureSilence {
+    private var readiness = 0
+    private var since: Long? = null
+
+    fun reset() {
+        readiness = 0
+        since = null
+    }
+
+    fun failed(readiness: Int, silenced: Boolean, now: Long): Boolean {
+        if (!silenced || readiness == 0) {
+            reset()
+            return false
+        }
+        if (this.readiness != readiness) {
+            this.readiness = readiness
+            since = now
+        }
+        return now - checkNotNull(since) >= 750L
     }
 }
 

@@ -212,6 +212,12 @@
     <string name="s_audio_mode_retry_normal">لإبقاء المكالمة في الوضع العادي عند فقد مسار الصوت، اختر «%1$s».</string>
     <string name="s_audio_mode_help">يعيد الوضع التلقائي استخدام آخر وضع مستقر. ويبدأ بالوضع العادي إذا لم يُحفظ أي وضع. إذا فقد Android مسار الصوت، يمكنه تجربة الوضع الآخر مرة واحدة. في الوضع العادي يبقى ميكروفون هذا الهاتف نشطًا ويُكتم صوت المكالمة عليه أو يُخفّض. يسري التغيير من المكالمة التالية.</string>
     <string name="s_audio_mode_help_label">حول أوضاع صوت المكالمات</string>
+    <string name="s_audio_media">اتصال صوت المكالمة</string>
+    <string name="s_audio_media_hybrid">مختلط · ‏L2CAP أو GATT عند البدء</string>
+    <string name="s_audio_media_coc">‏L2CAP فقط</string>
+    <string name="s_audio_media_wifi">‏Wi-Fi فقط</string>
+    <string name="s_audio_coc_unavailable">صوت المكالمة عبر L2CAP غير متاح. استخدم الهاتف المُرسِل أو اختر اتصال صوت آخر.</string>
+    <string name="s_audio_wifi_unavailable">صوت المكالمة عبر Wi-Fi غير متاح. تأكد من اتصال الهاتفين بالشبكة نفسها أو اختر اتصال صوت آخر.</string>
     <string name="s_audio_requires_android_13">في هذا الإصدار من Android، يبقى صوت المكالمات على الهاتف المُرسِل. يمكنك متابعة الإعداد واستخدام التحكم بالمكالمات والرسائل وجهات الاتصال. يتطلب نقل صوت المكالمات Android 13 أو أحدث وهاتفًا مُرسِلًا متوافقًا.</string>
     <string name="s_call_history">سجل المكالمات</string>
     <string name="s_share_call_history">شارك آخر 100 مكالمة على Android مع الأجهزة المستقبلة المرتبطة.</string>

@@ -1,11 +1,20 @@
 package app.ezcall.android
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
 
 class UplinkCheckTest {
+    @Test fun automaticRouteNeedsSeparateUplinkAndDownlinkEvidence() {
+        assertFalse(UplinkHealth.canLearnRoute(true, true, false, false))
+        assertFalse(UplinkHealth.canLearnRoute(true, false, true, false))
+        assertFalse(UplinkHealth.canLearnRoute(false, true, true, false))
+        assertTrue(UplinkHealth.canLearnRoute(true, true, true, false))
+        assertTrue(UplinkHealth.canLearnRoute(true, false, false, true))
+    }
+
     private val frameMs = 20L
 
     /** RMS per 20 ms frame of speech bursts and pauses, like the receiver's microphone stream. */

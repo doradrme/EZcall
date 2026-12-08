@@ -21,6 +21,19 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 class CallAudioTest {
+    @Test fun captureSilencingMustPersistInTheSameReadinessGeneration() {
+        val silence = CaptureSilence()
+        assertFalse(silence.failed(1, silenced = true, now = 100L))
+        assertFalse(silence.failed(1, silenced = true, now = 849L))
+        assertTrue(silence.failed(1, silenced = true, now = 850L))
+        assertFalse(silence.failed(2, silenced = true, now = 900L))
+        assertFalse(silence.failed(2, silenced = false, now = 1_600L))
+        assertFalse(silence.failed(2, silenced = true, now = 1_700L))
+        assertFalse(silence.failed(0, silenced = true, now = 2_500L))
+        assertFalse(silence.failed(3, silenced = true, now = 3_000L))
+        assertTrue(silence.failed(3, silenced = true, now = 3_750L))
+    }
+
     @Test fun endingTheRelayKeepsHandsetSilenceUnlessExplicitlyRestored() {
         assertFalse(AudioBridge.stopRestoresHandset(byteArrayOf()))
         assertTrue(AudioBridge.stopRestoresHandset(byteArrayOf(AudioBridge.RESTORE_HANDSET)))

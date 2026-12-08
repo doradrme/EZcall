@@ -101,6 +101,136 @@ private final class DiagnosticReportUpload: NSObject, URLSessionTaskDelegate {
 }
 
 @MainActor
+private final class RelayCoC: NSObject, @preconcurrency StreamDelegate {
+    private let channel: CBL2CAPChannel
+    private let input: InputStream
+    private let output: OutputStream
+    private let didBind: () -> Void
+    private let onPacket: (Data) -> Void
+    private let onWritable: () -> Void
+    private let onClosed: () -> Void
+    private let expectedProof: Data
+    private var receivedProof = Data()
+    private var incoming = CoCAudioFrames()
+    private var pending: Data?
+    private var offset = 0
+    private var deadline: Task<Void, Never>?
+    private var closed = false
+    private(set) var bound = false
+    var writable: Bool { bound && !closed && pending == nil && output.hasSpaceAvailable }
+
+    init?(channel: CBL2CAPChannel, token: Data, didBind: @escaping () -> Void, onPacket: @escaping (Data) -> Void,
+          onWritable: @escaping () -> Void, onClosed: @escaping () -> Void) {
+        guard let input: InputStream = channel.inputStream, let output: OutputStream = channel.outputStream else { return nil }
+        self.channel = channel
+        self.input = input
+        self.output = output
+        self.didBind = didBind
+        self.onPacket = onPacket
+        self.onWritable = onWritable
+        self.onClosed = onClosed
+        expectedProof = RelayWire.cocBindingProof(token: token, initiator: false)
+        pending = RelayWire.cocBindingProof(token: token, initiator: true)
+        super.init()
+        for stream in [input as Stream, output as Stream] {
+            stream.delegate = self
+            stream.schedule(in: .main, forMode: .common)
+            stream.open()
+        }
+        armDeadline(.seconds(8))
+    }
+
+    private func armDeadline(_ delay: Duration) {
+        deadline?.cancel()
+        deadline = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            self?.fail()
+        }
+    }
+
+    func send(_ packet: Data) -> Bool {
+        guard writable, let frame = CoCAudioFrames.encode(packet) else { return false }
+        pending = frame
+        armDeadline(.milliseconds(500))
+        writePending()
+        return !closed
+    }
+
+    func close() {
+        guard !closed else { return }
+        closed = true
+        deadline?.cancel()
+        pending = nil
+        receivedProof.removeAll()
+        incoming = CoCAudioFrames()
+        for stream in [input as Stream, output as Stream] {
+            stream.delegate = nil
+            stream.remove(from: .main, forMode: .common)
+            stream.close()
+        }
+    }
+
+    private func fail() {
+        guard !closed else { return }
+        close()
+        onClosed()
+    }
+
+    private func writePending() {
+        guard let pending, output.hasSpaceAvailable else { return }
+        let count = pending.withUnsafeBytes { bytes in
+            output.write(bytes.bindMemory(to: UInt8.self).baseAddress!.advanced(by: offset), maxLength: pending.count - offset)
+        }
+        if count < 0 { fail(); return }
+        offset += count
+        if offset == pending.count {
+            self.pending = nil
+            offset = 0
+            if bound { deadline?.cancel() }
+        }
+    }
+
+    private func readAvailable() {
+        var buffer = [UInt8](repeating: 0, count: 1_024)
+        while !closed && input.hasBytesAvailable {
+            let count = input.read(&buffer, maxLength: buffer.count)
+            guard count > 0 else { fail(); return }
+            var start = 0
+            if !bound {
+                start = min(count, expectedProof.count - receivedProof.count)
+                receivedProof.append(contentsOf: buffer.prefix(start))
+                guard receivedProof.count == expectedProof.count else { continue }
+                let difference = zip(receivedProof, expectedProof).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) }
+                guard difference == 0 else { fail(); return }
+                receivedProof.removeAll()
+                bound = true
+                deadline?.cancel()
+                didBind()
+            }
+            if closed { return }
+            incoming.append(Data(buffer[start..<count]))
+            do {
+                while !closed, let packet = try incoming.next() { onPacket(packet) }
+            } catch {
+                fail()
+            }
+        }
+    }
+
+    func stream(_ stream: Stream, handle event: Stream.Event) {
+        guard !closed else { return }
+        if event.contains(.errorOccurred) || event.contains(.endEncountered) {
+            fail()
+        } else if event.contains(.hasBytesAvailable) {
+            readAvailable()
+        } else if event.contains(.hasSpaceAvailable) {
+            writePending()
+            if writable { onWritable() }
+        }
+    }
+}
+
+@MainActor
 final class RelayController: NSObject, ObservableObject {
     static let shared = RelayController()
     static let handsetAudioWarning = "Call Audio isn’t ready. You may not hear the call on this iPhone. Use the sending Android phone for audio."
@@ -258,7 +388,10 @@ final class RelayController: NSObject, ObservableObject {
         let lan_port: Int?
         let lan_pcm_10: Bool?
         let test_echo_sequence: UInt32?
+        let audio_media: String?
     }
+
+    private enum CallMedia: String, Decodable { case gatt, coc, wifi }
 
     private struct CallResumed: Decodable {
         let id: UUID
@@ -594,11 +727,16 @@ final class RelayController: NSObject, ObservableObject {
     private(set) var systemCallUIIDs = Set<UUID>()
     private var sentOutgoingCall: PhoneCall? { outgoingDial?.sent == true ? phoneCall : nil }
     private var audioChannel: CBCharacteristic?
+    private var coc: RelayCoC?
+    private var cocOffer: (id: String, psm: UInt16, token: Data, expires: ContinuousClock.Instant)?
+    private var callMedia: CallMedia?
     private var pendingAudioWrites: [(packet: Data, readyAt: ContinuousClock.Instant, expires: ContinuousClock.Instant)] = []
     private var nextAudioWriteAt = ContinuousClock.now
     private var audioWriteTimer: Task<Void, Never>?
     private var audioStreamID = UUID()
     private var audioActivation = UUID()
+    private var microphoneReadiness = MicrophoneReadiness()
+    private var microphoneInputTimeout: Task<Void, Never>?
     private var callAudioEngineRunning = false
     private var audioSession: Int?
     private var latestAudioSession = 0
@@ -2215,20 +2353,25 @@ final class RelayController: NSObject, ObservableObject {
             try callAudio.start(activation: activation) { [weak self] in
                 DispatchQueue.main.async {
                     guard let self, self.audioActivation == activation, self.callAudioEngineRunning,
-                          !keepingConnection else { return }
-                    self.notifyPhoneAudio(ready: true)
+                          self.microphoneReadiness.verify(activation) else { return }
+                    self.microphoneInputTimeout?.cancel()
+                    self.microphoneInputTimeout = nil
+                    if !keepingConnection || !self.callAudioActive {
+                        if self.audioSession == nil { self.callAudioActive = true }
+                        self.notifyPhoneAudio(ready: true)
+                    }
                 }
             }
             callAudioEngineRunning = true
             callAudioActive = keepingConnection || audioSession == nil
             audioReport?.add(.engineStarted, details: ["uplink": callAudio.uplink])
-            if !keepingConnection && (audioSession != nil ? !callAudio.uplink : callAudio.uplink) {
+            if callAudio.uplink {
+                awaitMicrophoneInput(activation)
+            } else if !keepingConnection && audioSession != nil {
                 notifyPhoneAudio(ready: true)
             }
         } catch {
-            callAudioActive = false
-            lastWiFiAudioAt = nil
-            setReceivedCallTransport(nil)
+            pauseAudioEngine()
             audioReport?.add(.engineStartFailed)
             notifyPhoneAudio(ready: false)
             logger.error("Call audio engine failed: \(error.localizedDescription, privacy: .public)")
@@ -2236,7 +2379,26 @@ final class RelayController: NSObject, ObservableObject {
         }
     }
 
+    private func awaitMicrophoneInput(_ activation: UUID) {
+        let deadline = microphoneReadiness.arm(activation)
+        microphoneInputTimeout = Task { [weak self] in
+            try? await ContinuousClock().sleep(until: deadline)
+            guard !Task.isCancelled, let self, self.audioActivation == activation,
+                  self.microphoneReadiness.expire(activation) else { return }
+            self.microphoneInputTimeout = nil
+            self.callAudioActive = false
+            self.pendingAudioWrites.removeAll(keepingCapacity: true)
+            self.lastWiFiAudioAt = nil
+            self.setReceivedCallTransport(nil)
+            self.audioReport?.add(.microphoneInputTimedOut)
+            self.notifyPhoneAudio(ready: false)
+        }
+    }
+
     private func pauseAudioEngine(keepingConnection: Bool = false) {
+        microphoneInputTimeout?.cancel()
+        microphoneInputTimeout = nil
+        microphoneReadiness.cancel(keepingDeadline: keepingConnection)
         audioActivation = UUID()
         callAudioEngineRunning = false
         if !keepingConnection {
@@ -2544,6 +2706,9 @@ final class RelayController: NSObject, ObservableObject {
         controlSubscribed = false
         writeChannel = nil
         audioChannel = nil
+        cocOffer = nil
+        coc?.close()
+        coc = nil
         discoveringRelay = false
         discoveredRelayService = nil
         controlOutput = nil
@@ -3088,6 +3253,13 @@ final class RelayController: NSObject, ObservableObject {
     private func handle(_ header: Header, payload: Data) throws {
         guard !acknowledgingUnpair else { return }
         switch header.type {
+        case "audio_coc_v2_offer":
+            struct Offer: Decodable { let id: String; let psm: UInt16; let token: Data }
+            guard coc == nil, let peripheral, let offer = try? decoder.decode(Offer.self, from: payload),
+                  UUID(uuidString: offer.id) != nil, (0x80...0xff).contains(offer.psm), offer.token.count == 16,
+                  cocOffer.map({ $0.expires <= .now }) ?? true else { return }
+            cocOffer = (offer.id, offer.psm, offer.token, .now.advanced(by: .seconds(8)))
+            peripheral.openL2CAPChannel(offer.psm)
         case "unpair":
             guard let id = header.id, UUID(uuidString: id) != nil else { throw WireError.malformed }
             forgetPhone(acknowledging: id)
@@ -3634,11 +3806,16 @@ final class RelayController: NSObject, ObservableObject {
               let key = Data(base64Encoded: start.key), key.count == 32 else { return }
         let session = supportsAudioRouteV2 ? start.audio_session : nil
         if let session, session <= latestAudioSession { return }
+        let media = start.audio_media.flatMap(CallMedia.init(rawValue:))
+        guard start.audio_media == nil || media != nil else { return }
         stopAudio()
+        callMedia = media
         if let session { latestAudioSession = session }
-        let maxWrite = peripheral?.maximumWriteValueLength(for: .withoutResponse) ?? 0
-        let payloadLimit = min(AudioSeal.maxGattPacket, maxWrite) - AudioSeal.overhead
-        let uplink = start.uplink && audioChannel != nil && payloadLimit > 0 &&
+        let gattWrite = peripheral?.maximumWriteValueLength(for: .withoutResponse) ?? 0
+        let maxWrite = callMedia == .wifi || callMedia == .coc ? AudioSeal.maxGattPacket : min(AudioSeal.maxGattPacket, gattWrite)
+        let payloadLimit = maxWrite - AudioSeal.overhead
+        let mediaReady = callMedia == .wifi || (callMedia == .coc ? coc?.bound == true : audioChannel != nil)
+        let uplink = start.uplink && mediaReady && payloadLimit > 0 &&
             RelayMicrophonePermission.current == .granted
         if session != nil, start.uplink, !uplink, activeCall?.simulated != true {
             // Confirming this route would silence the handset before the receiver can send speech.
@@ -3698,20 +3875,21 @@ final class RelayController: NSObject, ObservableObject {
                         self.audioReport?.expired += 1
                         return
                     }
-                    // Keep the paced microphone path when direct Wi-Fi PCM is available for playback.
-                    if lanPCM || self.lanAudio?.send(packet, expires: deadline) != true {
+                    if self.callMedia == .wifi {
+                        _ = self.lanAudio?.send(packet, expires: deadline)
+                    } else if lanPCM || self.lanAudio?.send(packet, expires: deadline) != true {
                         self.queueBluetoothAudio(packet, readyAt: capturedAt, expires: deadline)
                     }
                 }
             }
             audio.muted = muted
             callAudio = audio
-            if audioSession != nil, let hosts = start.lan_hosts, let port = start.lan_port {
+            if (audioSession != nil || callMedia == .wifi), let hosts = start.lan_hosts, let port = start.lan_port {
                 lanAudio = LanAudio(hosts: hosts, port: port, key: key, onAudio: { [weak self] packet in
                     guard let self, self.audioStreamID == streamID else { return }
                     self.receiveCallAudio(packet, over: .wifi)
                 }, onFallback: { [weak self] packet, expires in
-                    guard !lanPCM, let self, self.audioStreamID == streamID else { return }
+                    guard !lanPCM, let self, self.audioStreamID == streamID, self.callMedia == nil else { return }
                     self.queueBluetoothAudio(packet, readyAt: expires.advanced(by: .zero - CallAudio.microphoneBudget), expires: expires)
                 })
             }
@@ -3736,6 +3914,7 @@ final class RelayController: NSObject, ObservableObject {
         lanAudio = nil
         pauseAudioEngine()
         callAudio = nil
+        callMedia = nil
         audioCallID = nil
         audioStreamID = UUID()
         audioSession = nil
@@ -3758,7 +3937,8 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     private func queueBluetoothAudio(_ packet: Data, readyAt: ContinuousClock.Instant, expires: ContinuousClock.Instant) {
-        guard callAudio?.uplink == true, callAudioActive, !muted, ContinuousClock.now < expires else { return }
+        guard callMedia != .wifi, callAudio?.uplink == true, callAudioActive, !muted,
+              ContinuousClock.now < expires else { return }
         if pendingAudioWrites.count == 6 {
             pendingAudioWrites.removeFirst()
             audioReport?.overflow += 1
@@ -3805,12 +3985,14 @@ final class RelayController: NSObject, ObservableObject {
     private func flushAudioWrite() {
         guard !pendingAudioWrites.isEmpty else { return }
         guard handshake == .authenticated, !callReconnecting, callAudio?.uplink == true, callAudioActive,
-              !muted, let peripheral, let audioChannel else {
+              !muted, let peripheral else {
             pendingAudioWrites.removeAll(keepingCapacity: true)
             return
         }
         let now = ContinuousClock.now
-        let maxBytes = min(AudioSeal.maxGattPacket, peripheral.maximumWriteValueLength(for: .withoutResponse))
+        let useCoC = callMedia == .coc
+        let maxBytes = useCoC ? AudioSeal.maxGattPacket :
+            min(AudioSeal.maxGattPacket, peripheral.maximumWriteValueLength(for: .withoutResponse))
         var expired = 0
         var oversized = 0
         pendingAudioWrites.removeAll { entry in
@@ -3821,7 +4003,7 @@ final class RelayController: NSObject, ObservableObject {
         if expired > 0 { audioReport?.expired += expired }
         if oversized > 0 { audioReport?.oversized += oversized }
         guard !pendingAudioWrites.isEmpty else { return }
-        guard peripheral.canSendWriteWithoutResponse else {
+        guard useCoC ? coc?.writable == true : audioChannel != nil && peripheral.canSendWriteWithoutResponse else {
             audioReport?.bluetoothBlocked(at: now)
             return
         }
@@ -3829,7 +4011,11 @@ final class RelayController: NSObject, ObservableObject {
         // A microphone tap may deliver several 20 ms frames at once. Space them out before the sender's audio queue.
         if now >= nextAudioWriteAt {
             let entry = pendingAudioWrites[0]
-            peripheral.writeValue(entry.packet, for: audioChannel, type: .withoutResponse)
+            if useCoC {
+                guard coc?.send(entry.packet) == true else { return }
+            } else if let audioChannel {
+                peripheral.writeValue(entry.packet, for: audioChannel, type: .withoutResponse)
+            }
             pendingAudioWrites.removeFirst()
             audioReport?.recordUplinkQueue(from: entry.readyAt, to: now)
             audioReport?.submitted += 1
@@ -4698,7 +4884,7 @@ extension RelayController: @preconcurrency CBCentralManagerDelegate, @preconcurr
     func peripheral(_ candidate: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard candidate === peripheral else { return }
         if characteristic === audioOutput {
-            if error == nil, let value = characteristic.value {
+            if error == nil, let value = characteristic.value, callMedia == nil || callMedia == .gatt {
                 receiveCallAudio(value, over: .bluetooth)
             }
             return
@@ -4724,6 +4910,35 @@ extension RelayController: @preconcurrency CBCentralManagerDelegate, @preconcurr
         guard candidate === peripheral else { return }
         audioReport?.bluetoothWritable()
         flushAudioWrite()
+    }
+
+    func peripheral(_ candidate: CBPeripheral, didOpen channel: CBL2CAPChannel?, error: Error?) {
+        guard candidate === peripheral, handshake == .authenticated, let offer = cocOffer,
+              channel == nil || channel?.psm == offer.psm else {
+            channel?.inputStream?.close()
+            channel?.outputStream?.close()
+            return
+        }
+        cocOffer = nil
+        guard error == nil, let channel, offer.expires > .now else {
+            channel?.inputStream?.close()
+            channel?.outputStream?.close()
+            return
+        }
+        coc = RelayCoC(channel: channel, token: offer.token, didBind: { [weak self] in
+            guard let self else { return }
+            if !self.send(["type": "audio_coc_v2_ready", "id": offer.id]) {
+                self.coc?.close()
+                self.coc = nil
+            }
+        }, onPacket: { [weak self] packet in
+            guard let self, self.callMedia == .coc else { return }
+            self.receiveCallAudio(packet, over: .bluetooth)
+        }, onWritable: { [weak self] in
+            self?.flushAudioWrite()
+        }, onClosed: { [weak self] in
+            self?.coc = nil
+        })
     }
 
     func peripheral(_ candidate: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {

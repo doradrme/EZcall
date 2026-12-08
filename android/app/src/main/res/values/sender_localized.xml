@@ -213,6 +213,12 @@
     <string name="s_audio_mode_retry_normal">To keep the call in Normal when Android loses the audio route, choose %1$s.</string>
     <string name="s_audio_mode_help">Automatic reuses the last stable mode, starting in Normal if no mode is saved. If Android loses the audio route, it can try the other mode once. Normal keeps this phone’s microphone on and mutes or lowers its call volume during the relay. Changes apply from the next call.</string>
     <string name="s_audio_mode_help_label">About call audio modes</string>
+    <string name="s_audio_media">Call audio connection</string>
+    <string name="s_audio_media_hybrid">Hybrid · L2CAP or Bluetooth GATT at setup</string>
+    <string name="s_audio_media_coc">L2CAP only</string>
+    <string name="s_audio_media_wifi">Wi-Fi only</string>
+    <string name="s_audio_coc_unavailable">L2CAP audio is unavailable. Use the sending phone or choose a different call audio connection.</string>
+    <string name="s_audio_wifi_unavailable">Wi-Fi call audio is unavailable. Check that both phones are on the same network or choose a different call audio connection.</string>
     <string name="s_audio_requires_android_13">On this Android version, call audio stays on the Sender. You can continue setup and use call controls, texts and contacts. Relayed call audio requires Android 13 or later and a compatible Sender.</string>
     <string name="s_call_history">Call history</string>
     <string name="s_share_call_history">Share the last 100 Android calls with linked receivers.</string>

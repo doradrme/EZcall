@@ -154,13 +154,14 @@ final class CallAudio: @unchecked Sendable {
                 guard let self, buffer.frameLength > 0 else { return }
                 self.captureActivation.withLockUnchecked { current in
                     guard current == activation else { return }
-                    let first = firstTap.withLock {
-                        let wasFirst = $0
-                        $0 = false
-                        return wasFirst
+                    self.capture(buffer, time: time, activation: activation) {
+                        let first = firstTap.withLock {
+                            let wasFirst = $0
+                            $0 = false
+                            return wasFirst
+                        }
+                        if first { onMicrophoneReady() }
                     }
-                    if first { onMicrophoneReady() }
-                    self.capture(buffer, time: time, activation: activation)
                 }
             }
         }
@@ -256,7 +257,7 @@ final class CallAudio: @unchecked Sendable {
         return true
     }
 
-    private func capture(_ buffer: AVAudioPCMBuffer, time: AVAudioTime, activation: UUID) {
+    private func capture(_ buffer: AVAudioPCMBuffer, time: AVAudioTime, activation: UUID, onValidInput: () -> Void) {
         let now = ContinuousClock.now
         let samplesDuration = Double(buffer.frameLength) / buffer.format.sampleRate
         let age = time.isHostTimeValid && time.hostTime != 0
@@ -278,10 +279,6 @@ final class CallAudio: @unchecked Sendable {
             }
             lastMicrophoneTap = now
         }
-        guard !muted else {
-            pending.removeAll(keepingCapacity: true)
-            return
-        }
         let samples: AVAudioPCMBuffer
         if let resampler {
             let capacity = AVAudioFrameCount(Double(buffer.frameLength) * Self.sampleRate / buffer.format.sampleRate) + 64
@@ -291,7 +288,12 @@ final class CallAudio: @unchecked Sendable {
         } else {
             samples = buffer
         }
-        guard let channel = samples.floatChannelData?[0] else { return }
+        guard samples.frameLength > 0, let channel = samples.floatChannelData?[0] else { return }
+        onValidInput()
+        guard !muted else {
+            pending.removeAll(keepingCapacity: true)
+            return
+        }
         let frameLength = Self.frameLength
         pending.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(samples.frameLength)))
         var offset = 0
@@ -396,6 +398,35 @@ enum LANPCM {
     }
 }
 
+struct MicrophoneReadiness {
+    private var activation: UUID?
+    private var deadline: ContinuousClock.Instant?
+
+    mutating func arm(_ activation: UUID, now: ContinuousClock.Instant = .now) -> ContinuousClock.Instant {
+        self.activation = activation
+        let next = deadline ?? now.advanced(by: .milliseconds(750))
+        deadline = next
+        return next
+    }
+
+    mutating func expire(_ activation: UUID, now: ContinuousClock.Instant = .now) -> Bool {
+        guard self.activation == activation, let deadline, now >= deadline else { return false }
+        self.deadline = nil
+        return true
+    }
+
+    mutating func verify(_ activation: UUID) -> Bool {
+        guard self.activation == activation else { return false }
+        cancel(keepingDeadline: false)
+        return true
+    }
+
+    mutating func cancel(keepingDeadline: Bool) {
+        activation = nil
+        if !keepingDeadline { deadline = nil }
+    }
+}
+
 struct CallAudioReport {
     enum Event: String {
         case microphoneTapStarted = "microphone_tap_started"
@@ -403,6 +434,7 @@ struct CallAudioReport {
         case microphoneMuted = "microphone_muted"
         case engineStarted = "engine_started"
         case engineStartFailed = "engine_start_failed"
+        case microphoneInputTimedOut = "microphone_input_timeout"
         case sessionPaused = "session_paused"
         case routeChanged = "route_changed"
         case linkRecovering = "link_recovering"

@@ -14,6 +14,9 @@ internal object UplinkHealth {
 
     fun result(wire: Int) = if (wire == AudioBridge.CHECK_REACHED) Result.REACHED else Result.UNKNOWN
 
+    fun canLearnRoute(downlinkSubmitted: Boolean, uplinkAuthenticated: Boolean, uplinkConfirmed: Boolean, heardBoth: Boolean) =
+        downlinkSubmitted && (heardBoth || uplinkAuthenticated && uplinkConfirmed)
+
     fun heard(context: Context, mode: RealCallAudioTest.Mode): RealCallAudioTest.Result? {
         val record = prefs(context).getString(heardKey(mode), null) ?: return null
         return RealCallAudioTest.Result.entries.find { record == "${Build.FINGERPRINT}|${it.name}" }

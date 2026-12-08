@@ -1,0 +1,118 @@
+package app.ezcall.android
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CocFallbackRegressionTest {
+    @Test fun liveCoCLossOnlyAllowsGattForHybridWithUsablePayload() {
+        val allowed = RelayService.CoCGattRecovery.Companion::allowed
+        assertTrue(allowed(CallMediaPreference.HYBRID, 96, true))
+        assertFalse(allowed(CallMediaPreference.HYBRID, 96, false))
+        assertFalse(allowed(CallMediaPreference.HYBRID, 0, true))
+        assertFalse(allowed(CallMediaPreference.COC, 96, true))
+        assertFalse(allowed(CallMediaPreference.WIFI, 96, true))
+    }
+
+    @Test fun fallbackOnlyStartsFromTheStoppedAttemptOnTheSameAuthenticatedLink() {
+        val peer = ReceiverLink("receiver")
+        val recovery = RelayService.CoCGattRecovery("call", peer, sourceAttempt = 12, deadline = 100L)
+        assertTrue(recovery.canStart(peer, stoppedAttempt = 12, now = 99L))
+        assertFalse(recovery.canStart(peer, stoppedAttempt = 13, now = 99L))
+        assertFalse(recovery.canStart(peer, stoppedAttempt = 12, now = 100L))
+        assertFalse(recovery.canStart(ReceiverLink("receiver"), stoppedAttempt = 12, now = 99L))
+        assertFalse(recovery.canStart(null, stoppedAttempt = 12, now = 99L))
+    }
+
+    @Test fun replacementKeyRejectsOldAudioInBothDirectionsAndAllowsASequenceRestart() {
+        val cocKey = ByteArray(32) { 1 }
+        val gattKey = ByteArray(32) { 2 }
+        val payload = byteArrayOf(42)
+        val downlink = Wire.AudioSeal.ANDROID_TO_IPHONE
+        val uplink = Wire.AudioSeal.IPHONE_TO_ANDROID
+        for ((outgoing, incoming) in listOf(downlink to uplink, uplink to downlink)) {
+            val coc = Wire.AudioSeal(cocKey, outgoing, incoming)
+            val gatt = Wire.AudioSeal(gattKey, outgoing, incoming)
+            val receiver = Wire.AudioSeal(gattKey, incoming, outgoing)
+            val first = gatt.seal(payload)
+            assertNull(receiver.open(coc.seal(payload)))
+            assertEquals(0L, Wire.AudioSeal.sequence(first))
+            assertArrayEquals(payload, receiver.open(first))
+            assertNull(receiver.open(first))
+            assertNull(receiver.open(Wire.AudioSeal(gattKey, incoming, outgoing).seal(payload)))
+            assertArrayEquals(payload, receiver.open(gatt.seal(payload)))
+        }
+    }
+
+    @Test fun reconnectCanDowngradeAnOldCoCPinWhenGattReturnsFirst() {
+        val select = RelayService.CoCGattRecovery.Companion::selectForAttempt
+        val hybrid = CallMediaPreference.HYBRID
+        assertEquals(CallMedia.COC, select(hybrid, CallMedia.COC, false, 0, false, true))
+        val resumed = select(hybrid, CallMedia.COC, false, 96, false, true)
+        assertEquals(CallMedia.GATT, resumed)
+        assertEquals(CallMedia.GATT, select(hybrid, resumed, true, 96, false, true))
+        assertEquals(CallMedia.COC, select(hybrid, CallMedia.COC, true, 96, false, true))
+    }
+
+    @Test fun aCoCCloseDuringStreamTeardownCanDowngradeAtTheNextAttempt() {
+        val select = RelayService.CoCGattRecovery.Companion::selectForAttempt
+        val hybrid = CallMediaPreference.HYBRID
+        val stopping = select(hybrid, null, true, 96, false, true)
+        assertEquals(CallMedia.COC, stopping)
+        assertEquals(CallMedia.GATT, select(hybrid, stopping, false, 96, false, true))
+        assertEquals(CallMedia.COC, select(hybrid, stopping, false, 96, false, false))
+        assertEquals(CallMedia.COC, select(CallMediaPreference.COC, stopping, false, 96, true, true))
+        assertEquals(CallMedia.WIFI, select(CallMediaPreference.WIFI, stopping, false, 96, true, true))
+    }
+
+    @Test fun stoppingOnEitherSideOfCallResumeLeavesTheNewControlLinkIndependent() {
+        val oldPeer = ReceiverLink("receiver")
+        val reconnectedPeer = ReceiverLink("receiver")
+        val recovery = RelayService.CoCGattRecovery("call", oldPeer, sourceAttempt = 12, deadline = 100L)
+        val callLink = RelayService.CoCGattRecovery.AfterStop.CALL_LINK
+        assertEquals(callLink, recovery.afterStop(null, ownerMatches = true, 12, 90L, eligible = false))
+        assertEquals(callLink, recovery.afterStop(reconnectedPeer, ownerMatches = true, 12, 90L, eligible = true))
+        assertEquals(callLink, recovery.afterStop(oldPeer, ownerMatches = false, 12, 90L, eligible = true))
+        assertEquals(RelayService.CoCGattRecovery.AfterStop.TRY_GATT,
+            recovery.afterStop(oldPeer, ownerMatches = true, 12, 90L, eligible = true))
+        assertEquals(RelayService.CoCGattRecovery.AfterStop.HANDSET,
+            recovery.afterStop(oldPeer, ownerMatches = true, 13, 90L, eligible = true))
+    }
+
+    @Test fun coCBindingMatchesIosAndSeparatesTheTwoRoles() {
+        val token = ByteArray(16) { it.toByte() }
+        fun expected(hex: String) = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        assertArrayEquals(expected("c228d197db9ab9f49c1c486a1b7c11d4b2f6d261446ff39d13aa543b41930283"),
+            BleAudioChannel.bindingProof(token, initiator = true))
+        assertArrayEquals(expected("6f824a92284240844bb89454e35d54b507301dc5e918388acc829099638ce6fc"),
+            BleAudioChannel.bindingProof(token, initiator = false))
+    }
+
+    @Test fun hybridChoosesGattOnlyBeforeMediaIsPinned() {
+        val preference = CallMediaPreference.HYBRID
+        assertEquals(CallMedia.COC, preference.select(coc = true, gatt = true, wifi = false))
+        assertEquals(CallMedia.GATT, preference.select(coc = false, gatt = true, wifi = false))
+        assertEquals(CallMedia.COC, preference.select(coc = false, gatt = true, wifi = true, pinned = CallMedia.COC))
+        assertEquals(CallMedia.GATT, preference.select(coc = true, gatt = true, wifi = true, pinned = CallMedia.GATT))
+        assertNull(preference.select(coc = false, gatt = false, wifi = false))
+        assertNull(CallMediaPreference.COC.select(coc = false, gatt = true, wifi = true))
+        assertNull(CallMediaPreference.WIFI.select(coc = true, gatt = true, wifi = false))
+    }
+
+    @Test fun cocFrameUsesTwoBigEndianLengthBytesWithoutChangingTheSealedPacket() {
+        val packet = ByteArray(BleAudioChannel.MAX_PACKET) { (it % 251).toByte() }
+        val frame = BleAudioChannel.frame(packet)
+        assertArrayEquals(byteArrayOf(2, 0), frame.copyOfRange(0, 2))
+        assertArrayEquals(packet, frame.copyOfRange(2, frame.size))
+        assertThrows(IllegalArgumentException::class.java) {
+            BleAudioChannel.frame(ByteArray(BleAudioChannel.MIN_PACKET - 1))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BleAudioChannel.frame(ByteArray(BleAudioChannel.MAX_PACKET + 1))
+        }
+    }
+}
