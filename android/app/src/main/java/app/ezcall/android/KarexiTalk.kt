@@ -1,5 +1,6 @@
 package app.ezcall.android
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -31,6 +32,8 @@ internal object KarexiTalk {
         listener = CallAudioServer.serveInProcess(context.applicationContext, port, token)
     }
 
+    // The firmware grants CAPTURE_AUDIO_OUTPUT through privapp-permissions; RECORD_AUDIO is removed from this manifest.
+    @SuppressLint("MissingPermission")
     fun openDownlink(): AudioRecord? {
         val rate = AudioBridge.SAMPLE_RATE
         val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
