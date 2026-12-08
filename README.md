@@ -12,7 +12,7 @@ With ezcall you can **make outgoing calls**, **answer incoming calls**, **send S
 
 The EZcall server wakes a paired iPhone for incoming calls via Apple PushKit and receives technical connection reports you choose to send. All three apps can send a connection test report, and Android Sender can send a separate device report. Call audio, texts and contacts travel directly between your devices.
 
-[download-sender]: https://github.com/ehsatn/EZcall/releases/download/android-0.1.66-0.1.45/ezcall-sender-0.1.66-release.apk
+[download-sender]: https://github.com/ehsatn/EZcall/releases/download/android-sender-0.1.67/ezcall-sender-0.1.67-release.apk
 [download-receiver]: https://github.com/ehsatn/EZcall/releases/download/android-0.1.66-0.1.45/ezcall-receiver-0.1.45-release.apk
 [join-testflight]: https://testflight.apple.com/join/gRnJCZ5E
 
@@ -20,7 +20,7 @@ The EZcall server wakes a paired iPhone for incoming calls via Apple PushKit and
 
 | Device | Release file | Requirements |
 | --- | --- | --- |
-| Android with the SIM | [Sender 0.1.66 · APK][download-sender] | Android 8+, telephony and BLE peripheral advertising. Relayed SIM call audio requires Android 13+ and supported hardware. |
+| Android with the SIM | [Sender 0.1.67 · APK][download-sender] | Android 8+, telephony and BLE peripheral advertising. Relayed SIM call audio requires Android 13+ and supported hardware. |
 | Second Android phone | [Receiver 0.1.45 · APK][download-receiver] | Android 10+ and BLE |
 | iPhone | [Join EasyCall Relay on TestFlight][join-testflight] | iOS 16+ and the TestFlight app |
 
