@@ -11,4 +11,5 @@
     <string name="s_calibration_saved_detail">%1$s · %2$s. برای تنظیم دوباره بزنید.</string>
     <string name="s_calibration_gatt">بلوتوث GATT</string>
     <string name="s_calibration_update_receiver">برای تنظیم خودکار، ایزی‌کال را روی گوشی گیرنده به‌روز کنید. تماس عادی همچنان در دسترس است.</string>
+    <string name="s_calibration_audio_unavailable">اندروید مسیر صدای تماس را روی این گوشی در اختیار برنامه نمی‌گذارد. می‌توانید گزارش عیب‌یابی بفرستید.</string>
 </resources>

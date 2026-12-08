@@ -1879,6 +1879,7 @@ class MainActivity : AppCompatActivity() {
             CallAudioCalibration.Phase.SPEAKING -> R.string.s_calibration_speak
             CallAudioCalibration.Phase.PASSED -> R.string.s_calibration_passed
             CallAudioCalibration.Phase.FAILED -> R.string.s_calibration_failed
+            CallAudioCalibration.Phase.AUDIO_UNAVAILABLE -> R.string.s_calibration_audio_unavailable
             CallAudioCalibration.Phase.UPDATE_RECEIVER -> R.string.s_calibration_update_receiver
         }
         message?.let {
@@ -1894,7 +1895,7 @@ class MainActivity : AppCompatActivity() {
                 setGuideAction(R.string.s_ui_finish_guide, action = ::finishGuide)
                 guideAction.addView(textButton(getString(R.string.s_guide_audio_test_retry), ::armAudioCalibration), space(top = 8))
             }
-            CallAudioCalibration.Phase.FAILED -> {
+            CallAudioCalibration.Phase.FAILED, CallAudioCalibration.Phase.AUDIO_UNAVAILABLE -> {
                 setGuideAction(R.string.s_connection_report, action = ::sendConnectionReport)
                 guideAction.addView(textButton(getString(R.string.s_guide_audio_test_retry), ::armAudioCalibration)
                     .apply { isEnabled = ready }, space(top = 8))

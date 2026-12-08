@@ -433,8 +433,9 @@ internal class RelayService : Service() {
                 closeLanAudio()
                 transport?.setAudioActive(false)
                 if (calibration.running && calibration.callId == callId) {
+                    val audioUnavailable = reason == AudioBridge.TELEPHONY_AUDIO_UNAVAILABLE
                     if (calibrationCallActive(callId) && reason != AudioBridge.HANDSET_ISOLATION_FAILED &&
-                        recoveringCall == null) {
+                        recoveringCall == null && !audioUnavailable) {
                         calibration.advance()
                         if (calibration.running) {
                             pinnedMedia = null
@@ -443,7 +444,7 @@ internal class RelayService : Service() {
                             startAudio(callId)
                         } else fallBackToSenderAudio(callId)
                     } else {
-                        calibration.fail(callId)
+                        calibration.fail(callId, audioUnavailable)
                         if (recoveringCall == null) fallBackToSenderAudio(callId, reason ?: HANDSET_AUDIO_MESSAGE)
                     }
                     RelayState.set(RelayState.current)

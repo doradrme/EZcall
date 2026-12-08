@@ -11,4 +11,5 @@
     <string name="s_calibration_saved_detail">%1$s · %2$s. Tap to run setup again.</string>
     <string name="s_calibration_gatt">Bluetooth GATT</string>
     <string name="s_calibration_update_receiver">Update the receiving phone’s ezcall app to use automatic setup. Regular calling is still available.</string>
+    <string name="s_calibration_audio_unavailable">Android does not expose a call audio route on this phone. You can send a diagnostic report.</string>
 </resources>

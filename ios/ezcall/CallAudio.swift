@@ -454,6 +454,7 @@ struct CallAudioReport {
         case sessionPaused = "session_paused"
         case routeChanged = "route_changed"
         case linkRecovering = "link_recovering"
+        case audioResumed = "audio_resumed"
         case senderAudioActive = "sender_audio_active"
         case audioSetup = "audio_setup"
         case bluetoothWritePaused = "bluetooth_write_paused"
@@ -463,7 +464,7 @@ struct CallAudioReport {
     }
 
     enum Transport: String {
-        case ble, call, wifiPCM = "wifi_pcm"
+        case gatt, l2cap, wifi, wifiPCM = "wifi_pcm"
     }
 
     private let timestamp: Date
@@ -475,6 +476,8 @@ struct CallAudioReport {
     private var queueMaximum = 0
     private var lastSequence: UInt32?
     private var lastDownlinkArrival: ContinuousClock.Instant?
+    private var downlinkSegment: (transport: Transport, packetMs: Int)?
+    private var recoveryStartedAt: ContinuousClock.Instant?
     private var maxDownlinkGap = 0
     private var downlinkReceived = 0
     private var downlinkMissing = 0
@@ -515,7 +518,24 @@ struct CallAudioReport {
         queueMaximum = max(queueMaximum, age)
     }
 
-    mutating func recordDownlink(_ sequence: UInt32, simulated: Bool, at now: ContinuousClock.Instant = .now) {
+    mutating func beginRecovery(at now: ContinuousClock.Instant = .now) {
+        guard recoveryStartedAt == nil else { return }
+        finishDownlink(at: now)
+        recoveryStartedAt = now
+        add(.linkRecovering, at: now)
+    }
+
+    mutating func recordDownlink(_ sequence: UInt32, transport: Transport, packetMs: Int, simulated: Bool,
+                                 at now: ContinuousClock.Instant = .now) {
+        if let started = recoveryStartedAt {
+            recoveryStartedAt = nil
+            add(.audioResumed, at: now, details: ["transport": transport.rawValue,
+                "duration_ms": Self.milliseconds(started.duration(to: now))])
+        }
+        if downlinkSegment?.transport != transport || downlinkSegment?.packetMs != packetMs {
+            finishDownlink(at: now)
+            downlinkSegment = (transport, packetMs)
+        }
         if let lastSequence, sequence > lastSequence, !(simulated && lastSequence < 4_096 && sequence >= 4_096) {
             downlinkMissing += Int(sequence - lastSequence - 1)
         }
@@ -527,12 +547,14 @@ struct CallAudioReport {
         downlinkReceived += 1
     }
 
-    mutating func finishDownlink(packetMs: Int, transport: Transport) {
-        add(.downlink, details: ["transport": transport.rawValue, "packet_ms": packetMs,
+    mutating func finishDownlink(at now: ContinuousClock.Instant = .now) {
+        guard let (transport, packetMs) = downlinkSegment else { return }
+        add(.downlink, at: now, details: ["transport": transport.rawValue, "packet_ms": packetMs,
                                 "received": downlinkReceived, "missing": downlinkMissing,
                                 "missing_audio_ms": downlinkMissing * packetMs, "max_arrival_gap_ms": maxDownlinkGap])
         downlinkReceived = 0
         downlinkMissing = 0
+        downlinkSegment = nil
         lastSequence = nil
         lastDownlinkArrival = nil
         maxDownlinkGap = 0
